@@ -17,6 +17,8 @@ export interface TaskGraph extends TaskGraphRef {
   readonly state: "draft" | "frozen";
   readonly tasks: readonly Task[];
   readonly createdAt: string;
+  /** Missing on legacy and Plan-bound graphs. Only explicitly independent graphs may run without approval. */
+  readonly standalone?: true;
   readonly approvedPlanDigest?: string;
 }
 export interface TaskCollection {
@@ -34,8 +36,8 @@ export interface TaskStore {
 export interface Tasks {
   get(sessionId: string, version?: number): Promise<TaskGraph | undefined>;
   clear(sessionId: string): Promise<void>;
-  replace(sessionId: string, tasks: readonly TaskSpec[], expectedVersion: number): Promise<TaskGraph>;
-  freeze(ref: TaskGraphRef, approvedPlanDigest: string): Promise<TaskGraph>;
+  replace(sessionId: string, tasks: readonly TaskSpec[], expectedVersion: number, standalone?: boolean): Promise<TaskGraph>;
+  freeze(ref: TaskGraphRef, approvedPlanDigest?: string): Promise<TaskGraph>;
   transition(ref: TaskGraphRef, taskId: string, status: TaskStatus, attemptId: string, result?: string): Promise<TaskGraph>;
   projectPending(ref: TaskGraphRef, taskId: string, status: "pending" | "blocked" | "cancelled", controlId: string, result?: string): Promise<TaskGraph>;
   close(): Promise<void>;

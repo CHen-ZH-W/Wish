@@ -9,7 +9,9 @@ import {
 } from "./errors.js";
 import type {
   ApprovePlanRequest,
+  RequestPlanReview,
   EnterPlanRequest,
+  ExitPlanRequest,
   Plan,
   PlanSessionRequest,
   PlanState,
@@ -65,10 +67,31 @@ export class PlanRuntime implements Plan {
         sessionId,
         version: (current?.version ?? 0) + 1,
         active: true,
+        ...(current?.document ? { document: current.document } : {}),
+        ...(current?.review?.status === "approved" ? { review: current.review } : {}),
         ...(goal === undefined ? {} : { goal }),
         enteredAt: this.timestamp(),
       });
       await this.store.put(next, current?.version, request.signal);
+      return next;
+    });
+  }
+
+  exit(request: ExitPlanRequest): Promise<PlanState> {
+    const sessionId = identifier(request.sessionId, "Plan Session id");
+    return this.serial(sessionId, async () => {
+      const current = await this.store.get(sessionId, request.signal);
+      if (!current?.active) throw new PlanInactiveError(sessionId);
+      if (request.expectedStateVersion !== undefined && request.expectedStateVersion !== current.version)
+        throw new PlanConflictError("Plan changed before exit");
+      const reviewing = !!current.review && current.review.status !== "cancelled" && current.review.status !== "approved";
+      if (reviewing && !request.withdrawReview) throw new PlanConflictError("A human must resolve or withdraw the requested review");
+      const timestamp = this.timestamp();
+      const next: PlanState = Object.freeze({
+        ...current, active: false, exitedAt: timestamp, version: current.version + 1, modeVersion: current.version + 1,
+        ...(reviewing ? { review: Object.freeze({ ...current.review!, status: "cancelled" as const, resolvedAt: timestamp, actor: "human-session-surface" }) } : {}),
+      });
+      await this.store.put(next, current.version, request.signal);
       return next;
     });
   }
@@ -78,17 +101,18 @@ export class PlanRuntime implements Plan {
     const markdown = nonBlank(request.markdown, "Plan markdown");
     return this.serial(sessionId, async () => {
       request.signal?.throwIfAborted();
-      const current = await this.store.get(sessionId, request.signal);
-      if (current === undefined) throw new PlanNotFoundError(sessionId);
-      if (!current.active) throw new PlanInactiveError(sessionId);
+      const stored = await this.store.get(sessionId, request.signal);
       const timestamp = this.timestamp();
+      const current: PlanState = stored ?? { schemaVersion: 1, sessionId, active: false, version: 0, enteredAt: timestamp };
       if (request.expectedPlanVersion !== undefined && request.expectedPlanVersion !== (current.document?.version ?? 0)) throw new PlanConflictError("Plan changed during artifact update");
+      const { review, ...draft } = current;
       const next: PlanState = Object.freeze({
-        ...current,
+        ...draft,
         version: current.version + 1,
-        ...(current.review === undefined ? {} : { review: Object.freeze({
-          ...current.review, status: "superseded" as const, resolvedAt: timestamp,
-        }) }),
+        modeVersion: current.modeVersion ?? current.version,
+        ...(review && review.status !== "approved" && review.status !== "cancelled" ? { review: Object.freeze({
+          ...review, status: "superseded" as const, resolvedAt: timestamp,
+        }) } : {}),
         document: Object.freeze({
           version: (current.document?.version ?? 0) + 1,
           markdown,
@@ -99,7 +123,7 @@ export class PlanRuntime implements Plan {
           }),
         }),
       });
-      await this.store.put(next, current.version, request.signal);
+      await this.store.put(next, stored?.version, request.signal);
       return next;
     });
   }
@@ -136,7 +160,7 @@ export class PlanRuntime implements Plan {
       const next: PlanState = Object.freeze({
         ...current,
         version: current.version + 1,
-        active: false,
+        active: false, modeVersion: current.version + 1,
         exitedAt: timestamp,
         document: Object.freeze({
           ...current.document,
@@ -149,23 +173,24 @@ export class PlanRuntime implements Plan {
     });
   }
 
-  review(request: ApprovePlanRequest): Promise<PlanState> {
+  review(request: RequestPlanReview): Promise<PlanState> {
     const sessionId = identifier(request.sessionId, "Plan Session id");
     return this.serial(sessionId, async () => {
       const current = await this.store.get(sessionId, request.signal);
-      if (current?.active !== true || current.document === undefined) {
-        throw new PlanConflictError("Save an active Plan before requesting review");
+      if (current?.document === undefined) {
+        throw new PlanConflictError("Save a Plan before requesting review");
       }
       if (current.document.version !== request.expectedPlanVersion ||
-          current.document.markdown !== request.markdown) {
+          (request.markdown !== undefined && current.document.markdown !== request.markdown)) {
         throw new PlanConflictError("Review must match the latest saved Plan");
       }
       if (current.review?.status === "pending") return current;
-      if (current.review?.planVersion === current.document.version) {
+      if (current.review?.planVersion === current.document.version && current.review.status !== "cancelled") {
         throw new PlanConflictError("Revise the Plan before submitting it for review again");
       }
+      const { exitedAt: _exit, ...draft } = current;
       const next: PlanState = Object.freeze({
-        ...current, version: current.version + 1,
+        ...draft, version: current.version + 1, active: true, modeVersion: current.version + 1,
         review: Object.freeze({
           id: randomUUID(), status: "pending" as const,
           planVersion: current.document.version, digest: current.document.digest,
@@ -202,8 +227,9 @@ export class PlanRuntime implements Plan {
       const timestamp = this.timestamp();
       const next: PlanState = Object.freeze({
         ...current, version: current.version + 1,
+        ...(status === "cancelled" ? { active: false, exitedAt: timestamp, modeVersion: current.version + 1 } : {}),
         ...(status === "approved" ? {
-          active: false, exitedAt: timestamp,
+          active: false, exitedAt: timestamp, modeVersion: current.version + 1,
           document: Object.freeze({ ...document, approvedAt: timestamp }),
         } : {}),
         review: Object.freeze({ ...review, status, actor, resolvedAt: timestamp,

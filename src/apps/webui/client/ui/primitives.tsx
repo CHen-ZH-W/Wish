@@ -15,7 +15,7 @@ export function useSnapshot<T>(store: ReadableSnapshot<T>): T {
   if (visible || live || last.current?.store !== store) last.current = { store, value };
   return value;
 }
-export function Icon({ name }: { name: "conversation" | "settings" | "gear" | "menu" | "plus" | "close" | "trace" | "more" | "archive" | "chevron" | "panel-open" | "panel-close" | "panel-right-open" | "panel-right-close" | "split" | "fullscreen" | "fullscreen-exit" | "plug" | "book" | "model" | "folder" | "send" | "cube" | "terminal" | "tmux" }) {
+export function Icon({ name }: { name: "conversation" | "settings" | "gear" | "menu" | "plus" | "close" | "trace" | "more" | "archive" | "clipboard-check" | "chevron" | "panel-open" | "panel-close" | "panel-right-open" | "panel-right-close" | "split" | "fullscreen" | "fullscreen-exit" | "plug" | "book" | "model" | "folder" | "send" | "cube" | "terminal" | "tmux" }) {
   const paths = {
     conversation: "M4 4h16v12H9l-5 4V4m4 4h8M8 12h5",
     settings: "M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6",
@@ -29,6 +29,7 @@ export function Icon({ name }: { name: "conversation" | "settings" | "gear" | "m
     trace: "M8 5h12M8 12h12M8 19h12M4 5v14",
     more: "M5 12h.01M12 12h.01M19 12h.01",
     archive: "M4 4h16v4H4zM5 8v12h14V8M9 12h6",
+    "clipboard-check": "M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M10 2h4a1 1 0 0 1 1 1v4H9V3a1 1 0 0 1 1-1zM8 14l3 3 5-6",
     chevron: "m9 5 7 7-7 7",
     "panel-open": "M3 4h18v16H3zM9 4v16m4-11 3 3-3 3",
     "panel-close": "M3 4h18v16H3zM9 4v16m7-11-3 3 3 3",

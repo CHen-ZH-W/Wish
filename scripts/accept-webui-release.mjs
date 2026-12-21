@@ -17,6 +17,8 @@ async function fixture(t, { failBuild = false, hmr } = {}) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   const repository = join(directory, "repository"), releases = join(directory, "releases");
   await mkdir(join(repository, "src", "apps", "webui", "public"), { recursive: true });
+  await writeFile(join(repository, "wish-eval.json"), "{}");
+  await writeFile(join(repository, "LICENSE"), "fixture");
   await mkdir(join(repository, "scripts"));
   await mkdir(join(repository, "native"));
   await mkdir(join(repository, "config"));

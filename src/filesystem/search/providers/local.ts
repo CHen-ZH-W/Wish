@@ -44,18 +44,19 @@ export class LocalFilesystemSearchBackend implements FilesystemSearch {
     private readonly filesystem: Filesystem,
     options: LocalFilesystemSearchOptions = {},
   ) {
+    const container = filesystem.policy.taskWorkspace !== undefined;
     const values = Object.freeze({
       schemaVersion: 1 as const,
       backend: "local-node" as const,
       filesystemPolicyVersion: filesystem.policy.version,
-      maxFiles: positiveSafeInteger(
+      ...(container && options.maxFiles === undefined ? {} : { maxFiles: positiveSafeInteger(
         options.maxFiles ?? DEFAULT_SEARCH_MAX_FILES,
         "Filesystem Search maxFiles",
-      ),
-      maxDirectories: positiveSafeInteger(
+      ) }),
+      ...(container && options.maxDirectories === undefined ? {} : { maxDirectories: positiveSafeInteger(
         options.maxDirectories ?? DEFAULT_SEARCH_MAX_DIRECTORIES,
         "Filesystem Search maxDirectories",
-      ),
+      ) }),
     });
     this.policy = Object.freeze({
       ...values,
@@ -103,11 +104,11 @@ export class LocalFilesystemSearchBackend implements FilesystemSearch {
       : createGlobMatcher(request.glob);
     const files = root.kind === "file"
       ? [root.path]
-      : await this.collectFiles(root.path, request);
+      : this.walkFiles(root.path, request);
     const matches: SearchTextMatch[] = [];
     let limitReached = false;
 
-    for (const file of files) {
+    for await (const file of files) {
       throwIfAborted(request.signal);
       const relativePath = root.kind === "file"
         ? basename(file)
@@ -145,11 +146,14 @@ export class LocalFilesystemSearchBackend implements FilesystemSearch {
     });
   }
 
-  private async collectFiles(
+  private async *walkFiles(
     root: string,
     request: SearchTextRequest,
-  ): Promise<readonly string[]> {
-    const files: string[] = [];
+  ): AsyncGenerator<string> {
+    // Host searches validate the entire traversal budget before reading any
+    // contents. A task can stream matches without retaining the whole tree.
+    const buffered: string[] | undefined = this.filesystem.policy.taskWorkspace === undefined ? [] : undefined;
+    let files = 0;
     const pending = [root];
     let directories = 0;
     while (pending.length > 0) {
@@ -157,7 +161,7 @@ export class LocalFilesystemSearchBackend implements FilesystemSearch {
       const directory = pending.pop();
       if (directory === undefined) break;
       directories += 1;
-      if (directories > this.policy.maxDirectories) {
+      if (this.policy.maxDirectories !== undefined && directories > this.policy.maxDirectories) {
         throw searchLimitExceeded("directories", this.policy.maxDirectories);
       }
       await this.filesystem.resolve({
@@ -189,14 +193,13 @@ export class LocalFilesystemSearchBackend implements FilesystemSearch {
         if (entry.isDirectory()) {
           if (isProtectedDirectory(entry.name, this.filesystem)) continue;
           childDirectories.push(path);
-        } else if (
-          entry.isFile() &&
-          !isProtectedFile(entry.name, this.filesystem)
-        ) {
-          files.push(path);
-          if (files.length > this.policy.maxFiles) {
+        } else if (entry.isFile()) {
+          files += 1;
+          if (this.policy.maxFiles !== undefined && files > this.policy.maxFiles) {
             throw searchLimitExceeded("files", this.policy.maxFiles);
           }
+          if (buffered) buffered.push(path);
+          else yield path;
         }
       }
       for (let index = childDirectories.length - 1; index >= 0; index -= 1) {
@@ -204,7 +207,7 @@ export class LocalFilesystemSearchBackend implements FilesystemSearch {
         if (child !== undefined) pending.push(child);
       }
     }
-    return Object.freeze(files);
+    if (buffered) yield* buffered;
   }
 
   private async readSearchableText(
@@ -336,12 +339,6 @@ function normalizeLines(value: string): readonly string[] {
 
 function isProtectedDirectory(name: string, filesystem: Filesystem): boolean {
   return filesystem.policy.protectedDirectoryNames.includes(name);
-}
-
-function isProtectedFile(name: string, filesystem: Filesystem): boolean {
-  if (filesystem.policy.protectedNameExceptions.includes(name)) return false;
-  return filesystem.policy.protectedFileNames.includes(name) ||
-    filesystem.policy.protectedFilePrefixes.some((prefix) => name.startsWith(prefix));
 }
 
 function portablePath(value: string): string {

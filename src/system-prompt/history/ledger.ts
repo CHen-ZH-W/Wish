@@ -76,7 +76,7 @@ export class JournalSystemPromptHistory implements SystemPromptHistory {
   }
 }
 
-function decodeSnapshot(bytes: Uint8Array): SystemPromptSnapshot {
+export function decodeSnapshot(bytes: Uint8Array): SystemPromptSnapshot {
   return normalizeSnapshot(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as SystemPromptSnapshotInput);
 }
 

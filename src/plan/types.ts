@@ -18,6 +18,8 @@ export interface PlanState {
   readonly sessionId: string;
   readonly version: number;
   readonly active: boolean;
+  /** Inactive draft edits do not invalidate unrelated permissions for the Step. */
+  readonly modeVersion?: number;
   readonly goal?: string;
   readonly enteredAt: string;
   readonly exitedAt?: string;
@@ -56,6 +58,12 @@ export interface PlanSessionRequest {
   readonly signal?: AbortSignal;
 }
 
+export interface ExitPlanRequest extends PlanSessionRequest {
+  readonly expectedStateVersion?: number;
+  /** Only a human surface may withdraw an explicitly requested review. */
+  readonly withdrawReview?: boolean;
+}
+
 export interface EnterPlanRequest extends PlanSessionRequest {
   readonly goal?: string;
 }
@@ -64,6 +72,13 @@ export interface UpdatePlanRequest extends PlanSessionRequest {
   readonly expectedPlanVersion?: number;
   readonly markdown: string;
   readonly artifacts?: readonly PlanArtifactRef[];
+}
+
+export interface RequestPlanReview extends PlanSessionRequest {
+  readonly expectedPlanVersion: number;
+  /** If supplied this must match the stored document. The reviewer always sees the stored version. */
+  readonly markdown?: string;
+  readonly summary?: string;
 }
 
 export interface ApprovePlanRequest extends PlanSessionRequest {
@@ -76,10 +91,11 @@ export interface ApprovePlanRequest extends PlanSessionRequest {
 export interface Plan {
   get(request: PlanSessionRequest): Promise<PlanState | undefined>;
   clear(request: PlanSessionRequest): Promise<void>;
+  exit(request: ExitPlanRequest): Promise<PlanState>;
   enter(request: EnterPlanRequest): Promise<PlanState>;
   update(request: UpdatePlanRequest): Promise<PlanState>;
   approve(request: ApprovePlanRequest): Promise<PlanState>;
-  review(request: ApprovePlanRequest): Promise<PlanState>;
+  review(request: RequestPlanReview): Promise<PlanState>;
   decide(request: DecidePlanReviewRequest): Promise<PlanState>;
   feedback(request: PlanFeedbackRequest): Promise<PlanState | undefined>;
   close(): Promise<void>;

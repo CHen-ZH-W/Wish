@@ -11,6 +11,7 @@ import { resolveConfiguredModel } from "../../models/config.js";
 import { composeAgentScope, eligibleCapabilities } from "../../composition/agent-scope.js";
 import type { AgentScopePreset } from "../../composition/agent-preset.js";
 import { resourceDigest as digestResource } from "../../subagents/resources.js";
+import { searchProvider } from "../../web/search-providers.js";
 import { MEMORY_LIBRARY_RESOURCE } from "../../memory/child-resources.js";
 import { TOOL_CAPABILITY_KINDS } from "../../permissions/index.js";
 import { SystemPluginPolicy } from "../../boot/plugin-control/system-policy.js";
@@ -34,6 +35,7 @@ export interface WishCliSubagentLauncherOptions {
   readonly exchange?: FileSubagentExchange;
   readonly prepareResources?: (request: SpawnSubagentRequest, identity: SubagentLaunchIdentity, scopePreset?: AgentScopePreset) => Promise<readonly SubagentResource[]>;
   /** Host-only resolver; credential values are never part of a spawn request. */
+  readonly searchCredential?: () => string | undefined;
   readonly resolveCredential?: (reference: string) => string | undefined;
 }
 
@@ -44,6 +46,7 @@ export class WishCliSubagentLauncherBackend implements SubagentLauncher {
   private readonly executable: string;
   private readonly modelsConfigurationPath: string | undefined;
   private readonly prepareResources: WishCliSubagentLauncherOptions["prepareResources"];
+  private readonly searchCredential: WishCliSubagentLauncherOptions["searchCredential"];
   private readonly resolveCredential: WishCliSubagentLauncherOptions["resolveCredential"];
   private readonly pluginPolicy: SystemPluginPolicy;
   private readonly configurationFile: string | undefined;
@@ -57,6 +60,7 @@ export class WishCliSubagentLauncherBackend implements SubagentLauncher {
     this.modelsConfigurationPath = options.modelsConfigurationPath;
     this.prepareResources = options.prepareResources;
     this.resolveCredential = options.resolveCredential;
+    this.searchCredential = options.searchCredential;
     this.pluginPolicy = new SystemPluginPolicy(options.pluginPolicyDirectory ?? join(options.dataDirectory, "management"));
     this.configurationFile = options.configurationFile;
   }
@@ -82,6 +86,11 @@ export class WishCliSubagentLauncherBackend implements SubagentLauncher {
         );
       }
       credentialReferences = requiredCredentialReferences(request);
+      if (request.availableTools?.includes("web_search") && (request.allowedCapabilities === undefined ||
+          request.allowedCapabilities.includes("web.search"))) {
+        const reference = this.searchCredential?.();
+        if (reference && !credentialReferences.includes(reference)) credentialReferences = [...credentialReferences, reference];
+      }
       if (credentialReferences.length > 0) {
         if (this.resolveCredential === undefined) {
           throw new Error("Subagent Model credentials cannot be resolved by this Host");
@@ -244,6 +253,12 @@ export class WishCliSubagentLauncher extends SubagentLauncherService {
       ...(ctx.launch.environment.WISH_MODELS_CONFIG === undefined
         ? {}
         : { modelsConfigurationPath: ctx.launch.environment.WISH_MODELS_CONFIG }),
+      searchCredential: () => {
+        const settings = ctx.get("webSearchSettings");
+        if (!settings || !ctx.get("webSearch")) return;
+        const ref = searchProvider(settings.current().provider)?.credentialReference;
+        return ref && ctx.get("credentials")?.resolve(ref) ? ref : undefined;
+      },
       resolveCredential: (reference) => {
         const resolved = ctx.get("credentials")?.resolve(reference);
         if (resolved !== undefined) return resolved;
@@ -340,13 +355,11 @@ function requiredCredentialReferences(
     request.model ?? configuration.defaultModel,
     ...configuration.fallbackModels,
   ];
-  const result: string[] = [];
-  const seen = new Set<string>();
+  const references = new Set<string>();
   for (const model of models) {
-    const auth = resolveConfiguredModel(configuration, model).auth;
-    if (auth.type === "none" || seen.has(auth.apiKeyEnv)) continue;
-    seen.add(auth.apiKeyEnv);
-    result.push(auth.apiKeyEnv);
+    const { auth, headers } = resolveConfiguredModel(configuration, model);
+    if (auth.type !== "none") references.add(auth.apiKeyEnv);
+    for (const header of Object.values(headers)) if (typeof header !== "string") references.add(header.fromEnv);
   }
-  return Object.freeze(result);
+  return Object.freeze([...references]);
 }

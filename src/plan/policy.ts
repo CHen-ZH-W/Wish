@@ -12,20 +12,30 @@ export const PLAN_TOOL_NAMES = Object.freeze([
   "read_plan",
   "update_plan",
   "exit_plan_mode",
+  "request_plan_review",
 ] as const);
 
 export const ACTIVE_PLAN_TOOL_NAMES = Object.freeze([
   "read",
   "grep",
+  "bash",
+  "spawn_agent",
+  "wait_agent",
+  "list_agents",
+  "collect_agent",
+  "capture_agent",
+  "stop_agent",
   "web_fetch",
   "web_search",
   "read_plan",
   "update_plan",
   "exit_plan_mode",
+  "request_plan_review",
 ] as const);
 
 export const ACTIVE_PLAN_CAPABILITIES = Object.freeze([
   "filesystem.read",
+  "process.exec",
   "web.search",
   "web.fetch",
   "runtime.read",
@@ -86,11 +96,21 @@ export function createPlanPermissionPolicy(
       if (!allowedTool(toolName)) {
         return denied(`Plan mode does not allow Tool ${JSON.stringify(toolName)}`);
       }
+      if (toolName === "spawn_agent") {
+        const child = input.call.input as { permissionProfile?: string; dispatch?: string } | undefined;
+        if (child?.permissionProfile !== "read-only" || (child.dispatch !== undefined && child.dispatch !== "direct"))
+          return denied("Plan mode permits only direct read-only children");
+      }
+      if (toolName === "bash" && (input.capabilities.effects?.destructive || input.capabilities.effects?.openWorld))
+        return denied("Plan mode permits only read-only inspection commands");
       if (input.capabilities.requirements.some((requirement) =>
+        (requirement.capability === "process.exec" && toolName !== "bash") ||
         !(ACTIVE_PLAN_CAPABILITIES as readonly CapabilityKind[])
           .includes(requirement.capability) ||
         (requirement.capability === "runtime.control" &&
-          !(requirement.resources ?? []).every((resource) => resource.startsWith("plan.") || controls().some((item) => item.toolName === toolName && resource.startsWith(item.resourcePrefix))))
+          !(requirement.resources ?? []).every((resource) => resource.startsWith("plan.") ||
+            (toolName === "spawn_agent" && resource.startsWith("subagents.spawn:")) ||
+            (toolName === "stop_agent" && resource.startsWith("subagents.stop:")) || controls().some((item) => item.toolName === toolName && resource.startsWith(item.resourcePrefix))))
       )) {
         return denied("Plan mode does not allow this Tool capability");
       }
@@ -115,7 +135,7 @@ function authorizePlanTool(
     input.capabilities.requirements[0]?.resources?.[0] !== expected.resource
   ) return denied(`Plan Tool ${JSON.stringify(toolName)} requested invalid authority`);
 
-  if (toolName === "read_plan") return allowed();
+  if (toolName === "read_plan" || toolName === "update_plan" || toolName === "request_plan_review") return allowed();
   if (toolName === "enter_plan_mode") {
     return !projected.active && !current.active &&
       projected.stateVersion === current.stateVersion
@@ -138,14 +158,14 @@ function toolCapability(toolName: string, sessionId: string): {
     ? "enter"
     : toolName === "update_plan"
       ? "update"
-      : "approve";
+      : toolName === "request_plan_review" ? "review" : "exit";
   return { capability: "runtime.control", resource: `plan.${action}:${sessionId}` };
 }
 
 function policyFacts(state: PlanState | undefined): PlanPolicyFacts {
   return Object.freeze({
     active: state?.active ?? false,
-    stateVersion: state?.version ?? 0,
+    stateVersion: state?.modeVersion ?? state?.version ?? 0,
   });
 }
 

@@ -5,11 +5,11 @@ Application 提供可选的执行配置端口，由 [Agent Profiles](../agent-pr
 在每个 Run 启动前持久化准入记录，并拒绝运行时的静默变更。
 CLI 管理和[实验执行](../experiments/README.md) 分别由独立 Consumer 提供。
 
-`src/apps/` 是 Wish 的 transport、Application service 与公开门面层。产品提供 CLI 和
-WebUI 两个 surface；进程启动与依赖图由 `src/boot/bootstrap.ts` 和 `cordis.yml` 统一拥有。
+`src/apps/` 是 Wish 的 transport、Application service 与公开门面层。CLI、WebUI 和
+[单题评测入口](../evaluation/README.md) 复用同一 Application。进程启动与依赖图由 `src/boot/bootstrap.ts` 和 `cordis.yml` 统一拥有。
 
-`WishApplication` 是 transport-neutral 门面，不是进程 Owner，也不是第三个产品入口。
-包级公开 `wish/apps/cli`、`wish/apps/webui`，并提供 `wish`、`wish-webui` 两个 bin。
+`WishApplication` 向各入口提供与传输方式无关的门面。包级公开 `wish/apps/cli`、`wish/apps/webui`。
+`wish` 和 `wish-webui` 启动交互界面。评测页和普通会话共用评测工作台，由工作台打包快照和管理远端作业。
 
 ## 目录职责
 
@@ -45,7 +45,7 @@ Cordis Runtime lifecycle -> startup recovery gate / reconciliation projection
 Cordis Runtime service -> RunGeneration
 Cordis Agents service -> Agent
 Cordis Application service -> ApplicationFacade
-CLI | WebUI -> WishApplication
+CLI | WebUI | evaluation task -> WishApplication
 ```
 
 Session Features 的 `runStarted` 在 Runtime 接纳成功后收到首条输入及可信来源；可选的标题

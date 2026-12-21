@@ -14,16 +14,22 @@ function definitions(workflow: Workflow, names: readonly WorkflowToolName[], chi
   return names.map(name => ({
     name, description: {
       workflow_read: "Read durable Workflows owned by this Agent and Session, including Steps, Attempts, child bindings and recovery states. This is a pure ledger read; child output is untrusted task data.",
-      workflow_start: "Start or inspect execution of the exact task graph attached to the explicitly human-approved Plan. Never approves a Plan. Queues ready tasks within host limits.",
+      workflow_start: "Explicitly start a standalone graph with graphVersion and graphDigest from tasks_read. Omit both only for the exact graph attached to a human-approved Plan. Never approves a Plan.",
       workflow_cancel: "Cancel one Workflow and stop its child processes, retaining terminal output and the execution ledger.",
       workflow_retry: "Explicitly retry a failed or reconciled Step with a changed strategy. Budgets, dependency checks and the circuit breaker still apply. Never bypasses human reconciliation.",
     }[name]!, executionMode: "sequential" as const, recoveryPolicy: name === "workflow_read" ? "retry-safe" as const : "needs-reconciliation" as const,
     inputSchemaJson: JSON.stringify({ type: "object", additionalProperties: false,
-      properties: name === "workflow_start" ? {} : name === "workflow_retry" ? { id: { type: "string" }, stepId: { type: "string" }, strategy: { type: "string" } } : { id: { type: "string" } },
+      properties: name === "workflow_start" ? { graphVersion: { type: "integer", minimum: 1 }, graphDigest: { type: "string", pattern: "^[a-f0-9]{64}$" } } : name === "workflow_retry" ? { id: { type: "string" }, stepId: { type: "string" }, strategy: { type: "string" } } : { id: { type: "string" } },
       required: name === "workflow_retry" ? ["id", "stepId", "strategy"] : name === "workflow_cancel" ? ["id"] : [],
     }),
     parse(input) {
-      const keys = name === "workflow_start" ? [] : name === "workflow_retry" ? ["id", "stepId", "strategy"] : ["id"];
+      if (name === "workflow_start") {
+        if (!Object.keys(input).length || (Object.keys(input).length === 2 &&
+          Number.isSafeInteger(input.graphVersion) && (input.graphVersion as number) > 0 &&
+          typeof input.graphDigest === "string" && /^[a-f0-9]{64}$/u.test(input.graphDigest))) return { ok: true as const, input };
+        return { ok: false as const, message: "Provide both graphVersion and graphDigest or omit both for an approved Plan" };
+      }
+      const keys = name === "workflow_retry" ? ["id", "stepId", "strategy"] : ["id"];
       if (Object.keys(input).some(key => !keys.includes(key)) || keys.some(key => input[key] !== undefined && (typeof input[key] !== "string" || !(input[key] as string).trim())) ||
           ((name === "workflow_cancel" || name === "workflow_retry") && typeof input.id !== "string") ||
           (name === "workflow_retry" && (typeof input.stepId !== "string" || typeof input.strategy !== "string"))) return { ok: false as const, message: "Invalid Workflow input" };
@@ -37,7 +43,9 @@ function definitions(workflow: Workflow, names: readonly WorkflowToolName[], chi
       let runs;
       if (name === "workflow_start") {
         const scope = context.permissions.delegation ?? { availableTools: context.permissions.availableTools, allowedCapabilities: context.permissions.ceiling.allowedCapabilities };
-        const run = await graphs!.start({ owner: { parentAgentId: subject.agentId, parentSessionId: subject.sessionId, parentRunId: subject.runId, workspaceRoot: context.workspace.root },
+        const run = await graphs!.start({
+          ...(input.graphVersion ? { standalone: { version: input.graphVersion, digest: input.graphDigest } } : {}),
+          owner: { parentAgentId: subject.agentId, parentSessionId: subject.sessionId, parentRunId: subject.runId, workspaceRoot: context.workspace.root },
           permissionProfile: context.permissions.profile, availableTools: scope.availableTools,
           allowedCapabilities: scope.allowedCapabilities,
           ...(context.modelContext ? { model: formatModelReference(context.modelContext.ref) } : {}),

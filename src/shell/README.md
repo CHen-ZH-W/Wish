@@ -50,6 +50,14 @@ Provider 通过 `preflight(request)` 固定并验证命令、cwd、timeout、文
   clock 等高风险 syscall。
 - timeout 或 AbortSignal 先终止整个进程组，宽限期后强制 SIGKILL。
 
+## 独立评测容器
+
+[评测入口](../evaluation/README.md)仅在题目容器的默认完整权限下选用 `shell-task-container`。
+Bash 和托管终端复用命令授权、一次性 Spec 和执行控制，直接以题目环境启动 Shell。
+文件、网络和进程资源由容器控制，Wish 不再叠加原生 launcher。此时 Bash 仅对显式
+`timeout` 计时，没有默认超时和 900 秒上限。取消仍会终止进程组。普通 CLI、WebUI、
+本地调试入口及收紧权限的子 Agent 仍使用原生 Provider 的默认 120 秒和最大 900 秒。
+
 ## No background Bash 与 tmux
 
 Bash 没有 `run_in_background`、job id、后台输出缓冲或跨调用 stdin handle。Tool 调用同步等待
@@ -57,8 +65,8 @@ Bash 没有 `run_in_background`、job id、后台输出缓冲或跨调用 stdin 
 模型使用 `tmux_start`。后续调用通过 `tmux_list`、`tmux_capture`、`tmux_send` 和
 `tmux_stop` 重新发现并控制真实 tmux 会话，用户也可使用返回的命令 attach 到同一会话。
 
-`tmux_start` 不是绕过 Shell 的 Host spawn。Shell 先消费同一个一次性 Grant，并把命令物化为
-不可变的沙箱 launcher argv；Tmux 只持有该 launcher。Linux Native 的 Landlock、seccomp、
+`tmux_start` 由 Shell 消费一次性 Grant，并把命令物化为不可变的启动参数。
+使用 Linux Native 时，Landlock、seccomp、
 clean environment、资源上限及调用级网络权限因此继续适用于长期进程。返回值公开真实 tmux
 地址以便用户 attach，但 workspace-write pane 无权访问控制 socket，也不能借它创建未沙箱化窗口。
 
@@ -75,8 +83,7 @@ launcher 会拆分普通子树；如果一个目录含有受保护的直属项�
 ## Permission profile 对应关系
 
 - `read-only`：只自动放行只读 Tool；只读 scope 的进程命令进入审批，修改和网络是硬边界。
-- `workspace-write`：只有 path-scoped Linux Native Provider 能启用；除
-  `enter_plan_mode` 和 `exit_plan_mode` 外，Tool 调用不因能力种类进入审批；
+- `workspace-write` 需要 path-scoped Linux Native Provider。Tool 调用不因能力种类进入审批，
   路径、网络与进程执行仍须通过能力上限、SandboxPolicy 和 Native Provider 检查。
 - `approval-required`：只读自动放行，其他调用进入审批；进程执行必须使用 Native Provider。
 - `full-access`：不进行权限审批，允许声明工作区外写入路径；保留敏感路径保护、调用范围、

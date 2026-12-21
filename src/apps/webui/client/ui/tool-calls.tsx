@@ -50,7 +50,7 @@ export function ToolCalls({ model, slots }: { model: SessionClientModel; slots: 
   if (!state.selectedId && state.loading) return null;
   if (!state.selectedId) return <section className="empty-state"><h1>{t("尚未选择会话", "No session selected")}</h1><p>{t("先选择一个会话，再查看它的工具调用。", "Choose a session to inspect its tool calls.")}</p></section>;
   return <section className="tool-calls-page">
-    <header className="ledger-header">
+    <header className="ledger-header" data-archived={archived || undefined}>
       <div className="ledger-header-title"><h1>{session?.title || t("会话", "Conversation")}</h1><p className="muted workspace-path" title={session?.scope}>{session?.scope}</p></div>
       <ConversationViewTabs slots={slots} current="tool-calls" archived={archived} />
       <div className="ledger-header-actions">{archived || active ? <span className={`run-state ${active ? "running" : ""}`}>{archived ? t("已归档", "Archived") : t("运行中", "Running")}</span> : null}</div>

@@ -39,6 +39,38 @@ async function createFixture(options = {}) {
 
 defineStorageJournalConformance("File Journal", createFixture);
 
+test("passive readers follow committed byte ranges, replay interrupted reads and reset after compaction", async () => {
+  const f = await createFixture();
+  try {
+    const cursor = {};
+    const entries = () => f.backend.journal.readCommitted(f.namespace, cursor);
+    const read = async () => (await Array.fromAsync(entries())).map(e => e.cursor);
+    const append = id => f.journal.append({ idempotencyKey: id, entries: [Buffer.from(id)] }, { kind: "any" });
+    assert.deepEqual(await read(), []);
+    await append("a");
+    await append("b");
+    for await (const item of entries()) { assert.equal(item.cursor, 1); break; }
+    assert.deepEqual(await read(), [1, 2]);
+    const offset = cursor.offset.position;
+    assert.deepEqual(await read(), []);
+    await append("三");
+    const path = fileJournalStoragePath(f.backend.journal, f.namespace), bytes = await readFile(path);
+    await writeFile(path, bytes.subarray(0, -1));
+    assert.deepEqual(await read(), []);
+    assert.equal(cursor.offset.position, offset);
+    assert.deepEqual(await readFile(path), bytes.subarray(0, -1));
+    await appendFile(path, "\n");
+    assert.deepEqual(await read(), [3]);
+    assert.equal(cursor.offset.position, bytes.length);
+    await f.journal.compact(e => e.cursor > 1);
+    assert.deepEqual(await read(), [2, 3]);
+    assert.equal(cursor.restarted, true);
+    await append("d");
+    assert.deepEqual(await read(), [4]);
+    assert.deepEqual((await Array.fromAsync(f.journal.read())).map(e => e.cursor), [2, 3, 4]);
+  } finally { await f.close(); }
+});
+
 test("compaction keeps surviving cursors, partial-batch replay and the empty high-water across reopen", async () => {
   const f = await createFixture(), encode = text => new TextEncoder().encode(text);
   try {

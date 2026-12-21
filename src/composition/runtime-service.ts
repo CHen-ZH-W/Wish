@@ -234,8 +234,9 @@ export class Runtime extends Service {
       }) => Object.freeze({
         deferCompletion: (reason: string) =>
           coreRuntime?.deferRunCompletion(runId, reason),
-        deferUserTurnCompletion: (reason: string) =>
-          coreRuntime?.deferUserTurnCompletion(runId, reason),
+        onSteering: (listener: () => void) => coreRuntime?.onSteering(runId, listener) ?? (() => {}),
+        deferUserTurnCompletion: (reason: string, options?: { readonly background?: boolean }) =>
+          coreRuntime?.deferUserTurnCompletion(runId, reason, options),
         resume: (input: RunContinuationInput) => {
           if (coreRuntime === undefined) {
             return Object.freeze({ accepted: false, reason: "runtime_not_ready" });

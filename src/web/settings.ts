@@ -1,3 +1,4 @@
+import s from "@deepseek-ai/schemastery";
 import { Service, type Context } from "@deepseek-ai/cordis";
 import type {} from "../settings/service.js";
 import type { SettingsScope } from "../settings/types.js";
@@ -11,9 +12,11 @@ export class WebSearchSettings extends Service {
   private readonly scopes = new Map<SearchProviderId, SettingsScope>();
   private readonly work: PluginWorkOwner;
 
-  constructor(ctx: Context) {
+  static readonly Config = s.object({ frozenJson: s.string() });
+  constructor(ctx: Context, private readonly config: { frozenJson?: string } = {}) {
     super(ctx, "webSearchSettings");
     this.work = new PluginWorkOwner(ctx, { code: "web_search_settings", codeReload: true });
+    if (config.frozenJson) return;
     const settings = ctx.get("settings");
     if (!settings) return;
     this.selection = settings.register(ctx, {
@@ -34,6 +37,7 @@ export class WebSearchSettings extends Service {
 
   current(): { provider: SearchProviderId; maxResults: number; timeoutSeconds: number; maxResponseBytes: number } {
     this.work.assertAttached();
+    if (this.config.frozenJson) return JSON.parse(this.config.frozenJson);
     const provider = searchProvider(this.selection?.get().provider ?? (this.ctx.launch.environment.WISH_WEB_SEARCH_PROVIDER || "deepseek"));
     if (!provider) throw new Error("Unknown search service");
     const value = this.scopes.get(provider.id)?.get();

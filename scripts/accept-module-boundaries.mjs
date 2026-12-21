@@ -20,8 +20,8 @@ test("WebUI keeps transport, React-free models, presentation and module adapters
   for (const path of ["src/apps/webui/client/ui/shell.tsx", "src/apps/webui/client/ui/conversation.tsx", "src/apps/webui/client/ui/tool-calls.tsx"]) {
     assert.doesNotMatch(await readFile(join(root, path), "utf8"), /@deepseek-ai\/cordis|\bfetch\(|new EventSource|toolName === ["'](?:bash|read|write|spawn_agent)/u, path);
   }
-  for (const module of ["todo", "goal", "skills", "tmux", "subagents", "models", "context"]) await access(join(root, "src", module, "consumers/webui/index.tsx"));
-  for (const module of ["plan", "memory", "workflow", "tasks"]) {
+  for (const module of ["todo", "goal", "skills", "tmux", "subagents", "models", "context", "plan"]) await access(join(root, "src", module, "consumers/webui/index.tsx"));
+  for (const module of ["memory", "workflow", "tasks"]) {
     await assert.rejects(access(join(root, "src", module, "consumers/webui/index.tsx")), { code: "ENOENT" });
   }
   const contextUi = await readFile(join(root, "src/context/consumers/webui/index.tsx"), "utf8");
@@ -42,7 +42,11 @@ test("WebUI keeps transport, React-free models, presentation and module adapters
   assert.doesNotMatch(client, /TrajectoryClientUi|id: ["']trajectory["']/u, "the workspace has no trajectory page");
   assert.match(client, /id: ["']rounds["'][^\n]+forPanel: ["']conversation["']/u, "round navigation stays scoped to the main conversation");
   const browserBuild = await readFile(join(root, "scripts/build-webui-client.mjs"), "utf8");
-  assert.doesNotMatch(browserBuild, /PlanClientUi|MemoryClientUi|TasksClientUi|WorkflowClientUi|ContextClientUi/u, "removed workspace pages are not shipped");
+  assert.match(browserBuild, /PlanClientUi/u);
+  const planUi = await readFile(join(root, "src/plan/consumers/webui/index.tsx"), "utf8");
+  assert.match(planUi, /wishUiSlots\.conversationCard\(/u);
+  assert.doesNotMatch(planUi, /wishUiSlots\.(?:panel|navigation)\(|\bfetch\(|new EventSource/u);
+  assert.doesNotMatch(browserBuild, /MemoryClientUi|TasksClientUi|WorkflowClientUi|ContextClientUi/u, "removed workspace pages are not shipped");
   const server = await readFile(join(root, "src/apps/webui/server.ts"), "utf8");
   assert.doesNotMatch(server, /directory-picker\/local/u, "HTTP adapter consumes the directory browser interface, not its local implementation");
   assert.doesNotMatch(server, /models\/(?:config|session-reasoning|pricing)|model-(?:reasoning|usage)|reasoningEffort/u,
@@ -83,7 +87,7 @@ test("converged source layout keeps shared contracts with their real owners", as
   );
   assert.match(
     await readFile(join(root, "src/composition/README.md"), "utf8"),
-    /Cordis services and lifecycle generations/u,
+    /Cordis 服务及其生命周期代际|Cordis services and lifecycle generations/u,
   );
 });
 

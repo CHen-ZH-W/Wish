@@ -334,6 +334,8 @@ interface ManagedRun<Configuration, Payload, StepMemory, Result> {
   readonly resolveCompletion: (completion: RunCompletion<Result, Payload>) => void;
   readonly holds: Map<symbol, string>;
   readonly userTurnHolds: Map<symbol, UserTurnId>;
+  readonly backgroundHolds: Set<symbol>;
+  readonly steeringListeners: Set<() => void>;
   decisionSignal: DecisionSignal;
   observerWork: Promise<void>;
   stepMemory: StepMemory | undefined;
@@ -455,6 +457,8 @@ export class Runtime<
       resolveCompletion,
       holds: new Map(),
       userTurnHolds: new Map(),
+      backgroundHolds: new Set(),
+      steeringListeners: new Set(),
       decisionSignal: createDecisionSignal(),
       observerWork: Promise.resolve(),
       stepMemory: undefined,
@@ -546,6 +550,9 @@ export class Runtime<
         receivedAt,
       });
       const receipt = record.stepInbox.enqueue(message);
+      if (receipt.accepted) for (const notify of [...record.steeringListeners]) {
+        try { notify(); } catch { /* An observer cannot reject accepted user input. */ }
+      }
       this.recordControlReceipt(record, "steer", receipt);
       if (receipt.accepted) this.wakeRun(record);
       return queueReceipt(runId, "steer", receipt);
@@ -660,6 +667,7 @@ export class Runtime<
     runId: AgentRunId,
     reason: string,
     userTurnId?: UserTurnId,
+    background = false,
   ): RunCompletionHold | undefined {
     const record = this.runs.get(runId);
     const normalizedReason = reason.trim();
@@ -674,6 +682,7 @@ export class Runtime<
     const id = Symbol(normalizedReason);
     record.holds.set(id, normalizedReason);
     if (userTurnId !== undefined) record.userTurnHolds.set(id, userTurnId);
+    if (background) record.backgroundHolds.add(id);
     this.recordTransition(record, {
       type: "run.completion_deferred",
       reason: normalizedReason,
@@ -686,6 +695,7 @@ export class Runtime<
         if (released) return;
         released = true;
         record.userTurnHolds.delete(id);
+        record.backgroundHolds.delete(id);
         if (!record.holds.delete(id) || !record.active) return;
         this.recordTransition(record, {
           type: "run.completion_released",
@@ -697,12 +707,22 @@ export class Runtime<
     });
   }
 
-  /** Hold an active UserTurn at its Step boundary until child results arrive. */
-  deferUserTurnCompletion(runId: AgentRunId, reason: string): RunCompletionHold | undefined {
+  onSteering(runId: AgentRunId, listener: () => void): () => void {
+    const record = this.runs.get(runId);
+    if (!record?.active || record.stepInbox.hasPendingSteering(record.controlUserTurnId)) {
+      listener();
+      return () => {};
+    }
+    record.steeringListeners.add(listener);
+    return () => { record.steeringListeners.delete(listener); };
+  }
+
+  /** Background work gates finalization only. Blocking consumers retain their Step barrier. */
+  deferUserTurnCompletion(runId: AgentRunId, reason: string, options?: { readonly background?: boolean }): RunCompletionHold | undefined {
     const record = this.runs.get(runId);
     const turn = record === undefined ? undefined : currentUserTurn(record.state);
     if (turn?.status !== "running") return undefined;
-    return this.deferRunCompletion(runId, reason, turn.id);
+    return this.deferRunCompletion(runId, reason, turn.id, options?.background);
   }
 
   /** Outer loop: serializes the initial UserTurn and all accepted follow-ups. */
@@ -804,13 +824,21 @@ export class Runtime<
       };
     }
 
+    let awaitingResult = false;
+    const mustWait = () => {
+      if (record.stepInbox.hasPendingSteering(turn.id)) return false;
+      let background = false;
+      for (const [key, owner] of record.userTurnHolds) {
+        if (owner !== turn.id) continue;
+        if (!record.backgroundHolds.has(key)) return true;
+        background = true;
+      }
+      // A premature final answer parks the parent until new input, never a polling Step.
+      return awaitingResult && background && !record.stepInbox.hasPending(turn.id);
+    };
     for (let ordinal = 1; ; ordinal += 1) {
-      while (!record.cancellation.cancelled &&
-        [...record.userTurnHolds.values()].includes(turn.id) && !record.stepInbox.hasPendingSteering(turn.id)) {
-        const signal = record.decisionSignal.promise;
-        if (record.cancellation.cancelled ||
-          ![...record.userTurnHolds.values()].includes(turn.id) || record.stepInbox.hasPendingSteering(turn.id)) break;
-        await signal;
+      while (!record.cancellation.cancelled && mustWait()) {
+        await record.decisionSignal.promise;
       }
       if (record.cancellation.cancelled) {
         return { status: "aborted", cancellation: this.requireCancellation(record) };
@@ -1012,7 +1040,10 @@ export class Runtime<
         if (finishFailure !== undefined) {
           return { status: "failed", error: finishFailure };
         }
-        if (decision.type === "continue") continue;
+        if (decision.type === "continue") {
+          awaitingResult = outcome.status === "completed";
+          continue;
+        }
         if (decision.type === "fail") {
           return { status: "failed", error: decision.error };
         }
@@ -1695,6 +1726,8 @@ export class Runtime<
     record.stepOutputOpen = false;
     record.holds.clear();
     record.userTurnHolds.clear();
+    record.backgroundHolds.clear();
+    record.steeringListeners.clear();
     record.stepInbox.close(
       completion.status === "completed"
         ? "run_completed"

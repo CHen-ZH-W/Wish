@@ -10,7 +10,8 @@ export function snapshotCollection(value: unknown): TaskCollection {
   const graphs = state.graphs.map((graph, index) => {
     const specs = normalizeTasks(graph.tasks);
     if (graph.sessionId !== state.sessionId || graph.version !== index + 1 || graph.digest !== graphDigest(specs) || !["draft", "frozen"].includes(graph.state) || !Number.isFinite(Date.parse(graph.createdAt))) throw new Error("Invalid Task graph identity");
-    if (graph.state === "frozen" && !/^[a-f0-9]{64}$/u.test(graph.approvedPlanDigest ?? "")) throw new Error("Frozen graph lacks approval");
+    if (graph.standalone !== undefined && (graph.standalone !== true || graph.approvedPlanDigest !== undefined)) throw new Error("Invalid standalone graph");
+    if (!graph.standalone && graph.state === "frozen" && !/^[a-f0-9]{64}$/u.test(graph.approvedPlanDigest ?? "")) throw new Error("Frozen graph lacks approval");
     const tasks = specs.map((spec, i) => {
       const task = graph.tasks[i]!;
       if (!["pending", "running", "completed", "failed", "blocked", "cancelled"].includes(task.status) ||

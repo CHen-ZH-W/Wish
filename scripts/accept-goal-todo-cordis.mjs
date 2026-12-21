@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -22,11 +22,14 @@ test("Cordis provider restart recovers durable Goal disarmed and Todo reload res
   const directory = await mkdtemp(join(tmpdir(), "wish-goal-todo-cordis-"));
   let booted;
   try {
+    const configurationFile = join(directory, "cordis.yml");
+    await copyFile(new URL("../dist/config/cordis.yml", import.meta.url), configurationFile);
     booted = await bootstrap({
       surface: "cli",
       argv: ["--version"],
       cwd: process.cwd(),
       homeDirectory: directory,
+      configurationFile,
       environment: {
         CORDIS_HMR: "0",
         WISH_DATA_DIR: join(directory, "data"),

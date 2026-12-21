@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
+import { lookup as systemLookup } from "node:dns";
 import { lookup } from "node:dns/promises";
-import { request as requestHttp } from "node:http";
-import { request as requestHttps } from "node:https";
-import { BlockList, isIP } from "node:net";
+import { globalAgent as httpAgent, request as requestHttp } from "node:http";
+import { globalAgent as httpsAgent, request as requestHttps } from "node:https";
+import { BlockList, isIP, type LookupFunction } from "node:net";
 
 import type { Context } from "@deepseek-ai/cordis";
 import s from "@deepseek-ai/schemastery";
@@ -43,12 +44,13 @@ export interface Config {
   readonly timeoutSeconds?: number;
 }
 
-export const Config: s<Config> = s.object({
+export const httpFetchConfigFields = {
   maxRedirects: s.number().step(1).min(0),
   maxUrlLength: s.number().step(1).min(1),
   maxResponseBytes: s.number().step(1).min(1),
   timeoutSeconds: s.number().min(0.001),
-});
+};
+export const Config: s<Config> = s.object(httpFetchConfigFields);
 
 export interface WebAddressResolver {
   resolve(hostname: string, signal?: AbortSignal): Promise<readonly WebFetchAddress[]>;
@@ -64,6 +66,7 @@ export interface WebFetchTransport {
   request(input: {
     readonly url: string;
     readonly address: WebFetchAddress;
+    readonly useTaskProxy?: boolean;
     readonly maxBytes: number;
     readonly timeoutSeconds: number;
     readonly signal?: AbortSignal;
@@ -75,17 +78,27 @@ export interface HttpWebFetchBackendOptions extends Config {
   readonly transport?: WebFetchTransport;
 }
 
-/** Public-network-only HTTP implementation reusable by tests and Cordis. */
+// The evaluator's outbound proxy also applies to restricted children. Only
+// the full-access provider supplies a service list and permits loopback.
+type TaskWebAccess = "public-only" | readonly string[];
+
+/** Public HTTP by default. Only the trusted task provider supplies task access. */
 export class HttpWebFetchBackend implements WebFetch {
   readonly policy: WebFetchPolicy;
   private readonly issued = new WeakSet<WebFetchSpec>();
   private readonly resolver: WebAddressResolver;
   private readonly transport: WebFetchTransport;
+  private readonly taskContainer: boolean;
 
-  constructor(options: HttpWebFetchBackendOptions = {}) {
+  constructor(options: HttpWebFetchBackendOptions = {}, taskAccess?: TaskWebAccess) {
+    this.taskContainer = taskAccess !== undefined;
+    const taskServices = taskAccess === "public-only" ? undefined : taskAccess;
     const values = {
       schemaVersion: 1 as const,
-      providerId: HTTP_WEB_FETCH_PROVIDER_ID,
+      providerId: taskServices === undefined ? HTTP_WEB_FETCH_PROVIDER_ID : "http-task-container",
+      ...(taskServices === undefined ? {} : {
+        taskServices: Object.freeze([...new Set(taskServices.map(name => name.toLowerCase()))].sort()),
+      }),
       protocols: Object.freeze(["http:", "https:"] as const),
       redirects: "same-origin" as const,
       maxRedirects: nonNegativeSafeInteger(
@@ -116,22 +129,26 @@ export class HttpWebFetchBackend implements WebFetch {
   async resolve(request: ResolveWebFetchRequest): Promise<WebFetchSpec> {
     validateResolveRequest(request);
     throwIfAborted(request.signal);
-    const url = normalizePublicUrl(request.url, this.policy.maxUrlLength);
-    const addresses = await this.resolver.resolve(
-      hostnameWithoutBrackets(url.hostname),
-      request.signal,
-    );
+    const url = normalizeUrl(request.url, this.policy.maxUrlLength);
+    const hostname = hostnameWithoutBrackets(url.hostname).toLowerCase();
+    const scope = addressScope(hostname, this.policy.taskServices);
+    // An internal-only container may have DNS for the proxy and task services
+    // but no public resolver. IP literals always undergo local range checks.
+    const proxyDns = this.taskContainer && this.transport === NODE_WEB_FETCH_TRANSPORT &&
+      scope === "public" && !isIP(hostname) && hasTaskProxy(url.protocol);
+    const addresses = proxyDns ? Object.freeze([]) :
+      normalizeAddresses(await this.resolver.resolve(hostname, request.signal), scope);
     throwIfAborted(request.signal);
-    const publicAddresses = normalizePublicAddresses(addresses);
     const spec = Object.freeze({
       schemaVersion: 1 as const,
       providerId: this.policy.providerId,
       policyVersion: this.policy.version,
       requestedUrl: url.href,
       origin: url.origin,
-      hostname: hostnameWithoutBrackets(url.hostname),
+      hostname,
       port: resolvedPort(url),
-      addresses: publicAddresses,
+      ...(proxyDns && { proxyDns: true as const }),
+      addresses,
     });
     this.issued.add(spec);
     return spec;
@@ -238,14 +255,29 @@ export class HttpWebFetchBackend implements WebFetch {
     spec: WebFetchSpec,
     signal?: AbortSignal,
   ): Promise<RawWebResponse> {
-    const address = preferredAddress(spec.addresses);
     try {
-      return await this.transport.request({
+      const options = {
         url: spec.requestedUrl,
-        address,
         maxBytes: this.policy.maxResponseBytes,
         timeoutSeconds: this.policy.timeoutSeconds,
         ...(signal === undefined ? {} : { signal }),
+      };
+      if (spec.proxyDns) {
+        return await NODE_WEB_FETCH_TRANSPORT.request({
+          ...options, useTaskProxy: true,
+          // Let Node apply its own NO_PROXY rules. Only a direct connection
+          // asks us for the target address, never a proxied HTTP or CONNECT.
+          resolveDirect: async () => {
+            const addresses = await this.resolver.resolve(spec.hostname, signal);
+            throwIfAborted(signal);
+            return preferredAddress(normalizeAddresses(addresses, "public"));
+          },
+        });
+      }
+      return await this.transport.request({
+        ...options, address: preferredAddress(spec.addresses),
+        ...(this.taskContainer && addressScope(spec.hostname, this.policy.taskServices) === "public" &&
+          hasTaskProxy(new URL(spec.requestedUrl).protocol) && { useTaskProxy: true }),
       });
     } catch (error: unknown) {
       if (signal?.aborted === true) throw abortReason(signal);
@@ -266,9 +298,9 @@ export class HttpWebFetch extends WebFetchService {
   private readonly backend: HttpWebFetchBackend;
   private readonly lifecycle: WebOwnerLifecycle;
 
-  constructor(ctx: Context, config: Config = {}) {
+  constructor(ctx: Context, config: Config = {}, taskAccess?: TaskWebAccess) {
     super(ctx);
-    this.backend = new HttpWebFetchBackend(config);
+    this.backend = new HttpWebFetchBackend(config, taskAccess);
     this.policy = this.backend.policy;
     this.lifecycle = new WebOwnerLifecycle(ctx, "web_fetch_provider");
   }
@@ -313,8 +345,23 @@ const NODE_ADDRESS_RESOLVER: WebAddressResolver = Object.freeze({
   },
 });
 
-const NODE_WEB_FETCH_TRANSPORT: WebFetchTransport = Object.freeze({
-  request(input: Parameters<WebFetchTransport["request"]>[0]) {
+function hasTaskProxy(protocol: string): boolean {
+  if (process.env.NODE_USE_ENV_PROXY !== "1") return false;
+  // Older Node runtimes can have HTTP_PROXY in process.env without a proxy
+  // enabled on the Agent. Preserve normal DNS validation in that case.
+  const agent = protocol === "https:" ? httpsAgent : httpAgent;
+  const env = (agent as { options?: { proxyEnv?: NodeJS.ProcessEnv } }).options?.proxyEnv;
+  return !!(protocol === "https:" ? env?.https_proxy || env?.HTTPS_PROXY : env?.http_proxy || env?.HTTP_PROXY);
+}
+
+type DirectRequest = Parameters<WebFetchTransport["request"]>[0];
+type ProxyRequest = Omit<DirectRequest, "address"> & {
+  readonly useTaskProxy: true;
+  readonly resolveDirect: () => Promise<WebFetchAddress>;
+};
+
+const NODE_WEB_FETCH_TRANSPORT = Object.freeze({
+  request(input: DirectRequest | ProxyRequest) {
     return new Promise<RawWebResponse>((resolve, reject) => {
       const url = new URL(input.url);
       const request = url.protocol === "https:" ? requestHttps : requestHttp;
@@ -324,14 +371,27 @@ const NODE_WEB_FETCH_TRANSPORT: WebFetchTransport = Object.freeze({
         host: url.host,
         "user-agent": "wish-web-fetch/1",
       };
+      const host = hostnameWithoutBrackets(url.hostname);
+      // Node requires the request authority to match Host when rewriting a
+      // request for a proxy. Pin the target on direct/NO_PROXY connections;
+      // the evaluator proxy resolves its own upstream and enforces egress.
+      const pinned: LookupFunction = (name, options, callback) => {
+        if (name !== host) return systemLookup(name, options, callback);
+        const resolved = (address: WebFetchAddress) => {
+          if (options.all) callback(null, [address]);
+          else callback(null, address.address, address.family);
+        };
+        if ("address" in input) return resolved(input.address);
+        void input.resolveDirect().then(resolved, error => callback(error, ""));
+      };
       const req = request({
         protocol: url.protocol,
-        hostname: input.address.address,
+        hostname: input.useTaskProxy ? host : input.address.address,
         port: resolvedPort(url),
         method: "GET",
         path: `${url.pathname}${url.search}`,
         headers,
-        agent: false,
+        ...(input.useTaskProxy ? { lookup: pinned } : { agent: false }),
         ...(url.protocol === "https:" && isIP(hostnameWithoutBrackets(url.hostname)) === 0
           ? { servername: hostnameWithoutBrackets(url.hostname) }
           : {}),
@@ -425,7 +485,7 @@ function createNonPublicIpv6BlockList(): BlockList {
   return block;
 }
 
-function normalizePublicUrl(value: string, maxLength: number): URL {
+function normalizeUrl(value: string, maxLength: number): URL {
   if (
     typeof value !== "string" || value.length === 0 || value !== value.trim() ||
     value.includes("\0")
@@ -454,7 +514,16 @@ function normalizePublicUrl(value: string, maxLength: number): URL {
   if (url.hash.length > 0) {
     throw new WebInvalidRequestError("Web Fetch URL fragments are not allowed");
   }
-  const hostname = hostnameWithoutBrackets(url.hostname).toLowerCase();
+  return url;
+}
+
+type AddressScope = "public" | "loopback" | "task-service";
+
+function addressScope(hostname: string, taskServices?: readonly string[]): AddressScope {
+  if (taskServices !== undefined) {
+    if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1") return "loopback";
+    if (!isIP(hostname) && taskServices.includes(hostname)) return "task-service";
+  }
   if (
     hostname === "localhost" || hostname.endsWith(".localhost") ||
     hostname.endsWith(".local") || hostname.endsWith(".internal") ||
@@ -463,11 +532,18 @@ function normalizePublicUrl(value: string, maxLength: number): URL {
   ) {
     throw new WebAccessDeniedError(`Web Fetch hostname is not public: ${hostname}`);
   }
-  return url;
+  return "public";
 }
 
-function normalizePublicAddresses(
+const TASK_SERVICE_ADDRESSES = new BlockList();
+TASK_SERVICE_ADDRESSES.addSubnet("10.0.0.0", 8);
+TASK_SERVICE_ADDRESSES.addSubnet("172.16.0.0", 12);
+TASK_SERVICE_ADDRESSES.addSubnet("192.168.0.0", 16);
+TASK_SERVICE_ADDRESSES.addSubnet("fc00::", 7, "ipv6");
+
+function normalizeAddresses(
   addresses: readonly WebFetchAddress[],
+  scope: AddressScope,
 ): readonly WebFetchAddress[] {
   if (!Array.isArray(addresses) || addresses.length === 0) {
     throw new WebExecutionFailedError("Web Fetch hostname resolved to no addresses");
@@ -487,7 +563,15 @@ function normalizePublicAddresses(
     const nonPublic = family === 4
       ? NON_PUBLIC_IPV4_ADDRESSES.check(item.address, familyName)
       : NON_PUBLIC_IPV6_ADDRESSES.check(item.address, familyName);
-    if (nonPublic) {
+    if (scope === "loopback") {
+      if (item.address !== "127.0.0.1" && item.address !== "::1") {
+        throw new WebAccessDeniedError("Web Fetch expected a task loopback address");
+      }
+    } else if (scope === "task-service") {
+      if (!TASK_SERVICE_ADDRESSES.check(item.address, familyName)) {
+        throw new WebAccessDeniedError("Web Fetch expected a private task service address");
+      }
+    } else if (nonPublic) {
       throw new WebAccessDeniedError(
         `Web Fetch resolved to a non-public address: ${item.address}`,
       );

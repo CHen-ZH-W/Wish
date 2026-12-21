@@ -70,6 +70,7 @@ const ctx = { wishConnection: connection, wishUiSlots: slots,
 SkillsClientUi.apply(ctx); slots.openPanel("skills");
 const root = createRoot(document.getElementById("root")); root.render(<Shell slots={slots} connection={connection} />);
 window.fixture = { calls, invalidate() { connection.invalidate(); }, failImport() { failNext = true; },
+  emptyLibrary() { skills.length = 0; revision++; connection.invalidate(); },
   close() { root.unmount(); for (const remove of removers.reverse()) remove(); } };
 `;
 
@@ -104,6 +105,22 @@ if (process.argv.includes("--build-only")) {
     await page.setContent('<!doctype html><html lang="zh-CN"><style>' + css + '</style><div id="root"></div></html>');
     await page.addScriptTag({ content: bundle });
     await page.getByRole("heading", { name: "Skills", exact: true, level: 1 }).waitFor();
+    const sidebar = page.locator("#wish-sidebar"), main = page.locator("#workspace-main");
+    const importEntry = sidebar.getByRole("button", { name: "导入 Skill", exact: true, includeHidden: true });
+    const importForm = main.getByRole("form", { name: "从本机导入", exact: true });
+    const closeImport = main.getByRole("button", { name: "收起导入", exact: true });
+    async function openImport() {
+      if (!await sidebar.isVisible()) await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
+      assert.equal(await main.getByRole("button", { name: "导入 Skill", exact: true, includeHidden: true }).count(), 0);
+      assert.equal(await importEntry.getAttribute("aria-expanded"), "false");
+      await importEntry.press("Enter");
+      await importForm.waitFor();
+      assert.equal(await importEntry.getAttribute("aria-controls"), await importForm.getAttribute("id"));
+      assert.equal(await importEntry.getAttribute("aria-expanded"), "true");
+      assert.equal(await main.evaluate(node => node.inert), false);
+      assert.equal(await importForm.evaluate(node => node.contains(document.activeElement)), true);
+      if (width <= 720) assert.equal(await sidebar.isVisible(), false);
+    }
     const library = await page.locator(".skill-library").evaluate(node => {
       const description = node.querySelector(".skill-library-copy>span"), row = node.querySelector(".skill-library-row");
       const main = row.querySelector(".skill-library-item").getBoundingClientRect(), toggle = row.querySelector(".skill-toggle").getBoundingClientRect();
@@ -149,11 +166,17 @@ if (process.argv.includes("--build-only")) {
     }
     const captures = [await capture("browse"), await capture("browse", "dark")];
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-    await page.getByRole("button", { name: "导入 Skill", exact: true }).click();
+    await openImport();
     const directoryChooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
     await (await directoryChooser).setFiles(skillDirectory);
     await page.getByRole("button", { name: "开始导入", exact: true }).waitFor();
+    await closeImport.click();
+    await importForm.waitFor({ state: "hidden" });
+    const returnFocus = width <= 720 ? main.getByRole("heading", { name: "Skills", exact: true, level: 1 }) : importEntry;
+    assert.equal(await returnFocus.evaluate(node => node === document.activeElement), true);
+    await openImport();
+    await importForm.getByText("2 个文件", { exact: false }).waitFor();
     await page.evaluate(() => window.fixture.failImport());
     await page.getByRole("button", { name: "开始导入", exact: true }).click();
     await page.getByRole("alert").filter({ hasText: /fixture_import_failed/u }).waitFor();
@@ -172,8 +195,8 @@ if (process.argv.includes("--build-only")) {
     assert.equal(writes[1].body.files.find(file => file.path.endsWith("/SKILL.md")).content, markdown);
     captures.push(await capture("imported"));
 
-    await page.getByRole("button", { name: "收起导入", exact: true }).click();
-    await page.getByRole("button", { name: "导入 Skill", exact: true }).click();
+    await closeImport.click();
+    await openImport();
     const fileChooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "选择 SKILL.md", exact: true }).click();
     await (await fileChooser).setFiles(join(skillDirectory, "SKILL.md"));
@@ -190,6 +213,11 @@ if (process.argv.includes("--build-only")) {
     assert.equal(finalWrite.body.overwrite, true, "replacement requires an explicit checkbox selection");
     assert.equal(finalWrite.body.expectedCatalogDigest, "catalog-4");
     assert.ok(allCalls.every(call => !call.path.includes("/sessions/")));
+    await closeImport.click();
+    await page.evaluate(() => window.fixture.emptyLibrary());
+    await main.getByRole("heading", { name: "还没有 Skill", exact: true }).waitFor();
+    await openImport();
+    assert.equal(await importForm.getByRole("button", { name: "选择文件夹", exact: true }).isEnabled(), true);
     assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
     await writeFile(join(artifacts, `${width}-browser.json`), JSON.stringify({ scope: "production Shell and Skills client; deterministic Host transport; real local file chooser; no Session and no Provider", captures, errors, consoleErrors, calls: allCalls }, null, 2) + "\n");
   } catch (error) {

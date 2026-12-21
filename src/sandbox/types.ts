@@ -10,8 +10,8 @@ export interface SandboxPolicyDescriptor {
   readonly filesystemPolicyVersion: string;
   readonly shellPolicyVersion: string;
   readonly shellBackend: ShellBackendKind;
-  readonly filesystem: "profile-path-scoped";
-  readonly network: "none" | "all-or-none";
+  readonly filesystem: "profile-path-scoped" | "container";
+  readonly network: "none" | "all-or-none" | "container";
   readonly web: "grant-scoped-provider";
 }
 

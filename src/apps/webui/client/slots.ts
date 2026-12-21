@@ -9,10 +9,12 @@ export interface UiPanel {
   readonly preserveState?: boolean;
   /** Global rail entry instead of the area-local panel list. */
   readonly navigation?: "rail" | "hidden";
+  /** Group this entry at the end of the feature rail, before settings. */
+  readonly railPosition?: "end";
   /** Named local groups appear only while one of their members is open. */
   readonly navigationGroup?: string;
-  /** Optional owner-provided sidebar replaces the area's default navigation. */
-  readonly Sidebar?: ComponentType;
+  /** Omit to use area navigation, supply a component for a custom sidebar, or use null for no sidebar. */
+  readonly Sidebar?: ComponentType | null;
   /** Owner updates its presentation selection before the panel is shown. */
   readonly onOpen?: () => void;
   /** Optional owner-selected landing for this area; Shell does not inspect business state. */

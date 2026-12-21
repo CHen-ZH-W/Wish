@@ -25,7 +25,9 @@ export type RunFollowUp = RunContinuationInput;
 export interface RunContinuation {
   deferCompletion(reason: string): RunCompletionHold | undefined;
   /** Keep the current UserTurn open until an awaited result is delivered. */
-  deferUserTurnCompletion(reason: string): RunCompletionHold | undefined;
+  deferUserTurnCompletion(reason: string, options?: { readonly background?: boolean }): RunCompletionHold | undefined;
+  /** Interrupt an explicit dependency wait if a human steers this turn. */
+  onSteering?(listener: () => void): () => void;
   /** Resume parent work with Host-authenticated internal data, not human input. */
   resume(input: RunContinuationInput): RunContinuationReceipt;
 }

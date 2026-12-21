@@ -659,7 +659,7 @@ function validateOriginRole(
   }
 }
 
-function snapshotHistoryRecord(
+export function snapshotHistoryRecord(
   record: SessionHistoryRecord,
   sessionId: SessionId,
 ): SessionHistoryRecord {

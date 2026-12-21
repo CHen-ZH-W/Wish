@@ -1,5 +1,5 @@
 import { LoadingBoundary } from "../../../apps/webui/client/ui/loading-boundary.js";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { UiSlots } from "../../../apps/webui/client/slots.js";
 import { ErrorNotice, Icon, useSnapshot } from "../../../apps/webui/client/ui/primitives.js";
 import { MarkdownContent } from "../../../apps/webui/client/ui/markdown.js";
@@ -7,14 +7,20 @@ import { useText } from "../../../apps/webui/client/i18n.js";
 import type { SkillFeatureEntry } from "../../presentation.js";
 import { readSkillImportFiles, type SkillImportFile, type SkillsClientModel } from "./model.js";
 
+const importFormId = "wish-skill-import";
+const importButtonId = "wish-skill-import-button";
+
 export function SkillsNavigation({ model, slots }: { model: SkillsClientModel; slots: UiSlots }) {
   const t = useText(), state = useSnapshot(model);
   const [filter, setFilter] = useState("");
   const groups = [["memory", t("记忆生成", "From memory")], ["user", t("Wish", "Wish")]] as const;
   const matches = state.skills.filter(skill => `${skill.name} ${skill.description}`.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()));
   return <div className="skill-navigation-wrap">
+    <button id={importButtonId} type="button" className="navigation-item skill-import-entry"
+      aria-expanded={state.importOpen} aria-controls={importFormId} disabled={state.importing || !!state.changing}
+      onClick={() => { model.setImportOpen(!state.importOpen); slots.openPanel("skills"); }}><Icon name="plus" />{t("导入 Skill", "Import Skill")}</button>
     {state.skills.length ? <input className="skill-search" type="search" aria-label={t("搜索 Skills", "Search Skills")} placeholder={t("搜索 Skills", "Search Skills")} value={filter} onChange={event => setFilter(event.target.value)} /> : null}
-    {!state.skills.length ? <p className="session-empty muted">{state.loading ? t("正在读取 Skills…", "Loading Skills…") : !state.catalog ? t("等待 Skills 目录。", "Waiting for the Skill catalog.") : t("暂无 Skill，从本机导入即可开始。", "No Skills yet. Import one to get started.")}</p> : null}
+    {!state.skills.length ? <p className="session-empty muted">{state.loading ? t("正在读取 Skills…", "Loading Skills…") : !state.catalog ? t("等待 Skills 目录。", "Waiting for the Skill catalog.") : t("暂无 Skill。", "No Skills yet.")}</p> : null}
     <nav className="skill-navigation" aria-label={t("Skill 列表", "Skill list")}>{groups.map(([source, label]) => {
       const skills = matches.filter(skill => source === "memory" ? skill.source === "memory" : skill.source !== "memory");
       return skills.length ? <section key={source} className="skill-navigation-group"><header><h2>{label}</h2><span>{skills.length}</span></header>
@@ -35,12 +41,16 @@ function SkillNavigationItem({ skill, selected, disabled, onSelect }: { skill: S
 
 export function SkillsPage({ model }: { model: SkillsClientModel }) {
   const t = useText(), state = useSnapshot(model);
-  const [importOpen, setImportOpen] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const selected = state.selected;
-  return <section className="settings-page skills-page"><header className="page-heading"><div><h1>Skills</h1><p>{t("管理 Wish 的 Skills，启用或停用已有能力，也可从本机导入。", "Manage Skills across Wish. Enable, disable or import instructions.")}</p></div>
-    <div className="skill-page-actions"><button className="primary" aria-expanded={importOpen} onClick={() => setImportOpen(value => !value)}><Icon name="plus" />{t("导入 Skill", "Import Skill")}</button></div></header>
+  function closeImport() {
+    model.setImportOpen(false);
+    const opener = document.getElementById(importButtonId);
+    (opener?.getClientRects().length ? opener : heading.current)?.focus({ preventScroll: true });
+  }
+  return <section className="feature-page skills-page"><header className="feature-page-header"><h1 ref={heading} tabIndex={-1}>Skills</h1></header>
     <ErrorNotice text={state.error ? skillError(state.error, t) : null} />
-    <SkillImportForm model={model} open={importOpen} onClose={() => setImportOpen(false)} />
+    <SkillImportForm model={model} open={state.importOpen} onClose={closeImport} />
     {!state.available && state.catalog && !state.error ? <p className="notice">{t("连接恢复后将重新核对目录，当前内容仍可查看。", "The catalog will be checked when the connection returns. Loaded content remains readable.")}</p> : null}
     <LoadingBoundary identity={state.selectedPackageId ?? "library"} pending={state.reading && state.selectedPackageId !== selected?.entry.packageId}>
     {selected ? <article className="skill-content" aria-busy={state.reading}>
@@ -52,7 +62,8 @@ export function SkillsPage({ model }: { model: SkillsClientModel }) {
     </article> : state.loading && !state.catalog ? <p className="list-empty" role="status">{t("正在读取 Skills…", "Loading Skills…")}</p>
       : !state.catalog ? <div className="skill-empty"><Icon name="book" /><h2>{t("暂时无法读取 Skills", "Skills are unavailable")}</h2><p>{t("连接恢复后会自动读取已有 Skills。", "Your Skills will load automatically when the connection returns.")}</p></div>
       : state.skills.length ? <SkillLibraryList model={model} />
-      : <div className="skill-empty"><Icon name="book" /><h2>{t("还没有 Skill", "No Skills yet")}</h2><p>{t("导入一个 SKILL.md，或包含说明和资源的 Skill 文件夹。", "Import a SKILL.md file or a Skill folder with instructions and resources.")}</p><button onClick={() => setImportOpen(true)}>{t("导入第一个 Skill", "Import your first Skill")}</button></div>}
+      : !state.importOpen && <div className="skill-empty"><Icon name="book" /><h2>{t("还没有 Skill", "No Skills yet")}</h2>
+        <p>{t("从侧栏选择「导入 Skill」即可添加第一个 Skill。", "Choose “Import Skill” in the sidebar to add your first Skill.")}</p></div>}
     </LoadingBoundary>
     {state.selectionChanged ? <p className="notice warning">{t("之前查看的 Skill 已变化或不可用，请重新选择。", "The Skill you viewed has changed or is unavailable. Choose it again.")}</p> : null}
     {state.issues.length ? <details className="skill-issues"><summary>{t("目录诊断（", "Catalog diagnostics (")}{state.issues.length}{t("）", ")")}</summary><ul>{state.issues.map(issue => <li key={`${issue.location}:${issue.message}`}><code>{issue.location}</code><span>{issue.message}</span></li>)}</ul></details> : null}
@@ -79,6 +90,11 @@ function SkillToggle({ model, skill }: { model: SkillsClientModel; skill: SkillF
 type Draft = { readonly files: readonly SkillImportFile[]; readonly name: string; readonly bytes: number };
 function SkillImportForm({ model, open, onClose }: { model: SkillsClientModel; open: boolean; onClose: () => void }) {
   const t = useText(), state = useSnapshot(model), id = useId();
+  const title = useRef<HTMLHeadingElement>(null), wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (open && !wasOpen.current) title.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
   const directoryInput = useRef<HTMLInputElement>(null), fileInput = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   const [draft, setDraft] = useState<Draft | null>(null), [overwrite, setOverwrite] = useState(false);
@@ -110,8 +126,8 @@ function SkillImportForm({ model, open, onClose }: { model: SkillsClientModel; o
       if (!model.getSnapshot().error) setError(reason instanceof Error ? reason.message : String(reason));
     }
   }
-  return <form className="skill-import" hidden={!open} onSubmit={event => { void submit(event); }} aria-labelledby={`${id}-title`}>
-    <header><div><h2 id={`${id}-title`}>{t("从本机导入", "Import from your computer")}</h2><p>{t("保存到用户 Skills 目录，供各个会话使用。文件夹中需包含 SKILL.md。", "Save to your user Skills for use across conversations. Folders must contain SKILL.md.")}</p></div><button type="button" className="skill-import-close" aria-label={t("收起导入", "Close import")} disabled={busy} onClick={onClose}><Icon name="close" /></button></header>
+  return <form id={importFormId} className="skill-import" hidden={!open} onSubmit={event => { void submit(event); }} aria-labelledby={`${id}-title`}>
+    <header><h2 id={`${id}-title`} ref={title} tabIndex={-1}>{t("从本机导入", "Import from your computer")}</h2><button type="button" className="skill-import-close" aria-label={t("收起导入", "Close import")} disabled={busy} onClick={onClose}><Icon name="close" /></button></header>
     <div className="skill-import-pickers"><button type="button" disabled={busy || !limits} onClick={() => directoryInput.current?.click()}><Icon name="folder" />{t("选择文件夹", "Choose folder")}</button><button type="button" disabled={busy || !limits} onClick={() => fileInput.current?.click()}>{t("选择 SKILL.md", "Choose SKILL.md")}</button>
       <input ref={directoryInput} type="file" hidden multiple {...{ webkitdirectory: "" }} aria-label={t("选择 Skill 文件夹", "Choose a Skill folder")} onChange={event => { void choose(event.target.files); event.target.value = ""; }} />
       <input ref={fileInput} type="file" hidden accept=".md" aria-label={t("选择 SKILL.md", "Choose SKILL.md")} onChange={event => { void choose(event.target.files); event.target.value = ""; }} />

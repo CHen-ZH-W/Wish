@@ -42,6 +42,8 @@ const MAX_TEXT_BYTES = 64 * 1024;
 
 export interface LocalTmuxOptions {
   readonly executable?: string;
+  /** Keep machine-readable pane metadata intact even when the client locale is C. */
+  readonly forceUtf8?: boolean;
   readonly socketPath?: string;
   readonly sessionPrefix?: string;
   readonly captureLines?: number;
@@ -58,6 +60,7 @@ export interface Config extends Omit<LocalTmuxOptions, "now"> {}
 
 export const Config: s<Config> = s.object({
   executable: s.string(),
+  forceUtf8: s.boolean(),
   socketPath: s.string(),
   sessionPrefix: s.string(),
   captureLines: s.number().step(1).min(1),
@@ -66,6 +69,7 @@ export const Config: s<Config> = s.object({
 
 interface ResolvedOptions {
   readonly executable: string;
+  readonly forceUtf8: boolean;
   readonly socketPath?: string;
   readonly sessionPrefix: string;
   readonly captureLines: number;
@@ -81,6 +85,7 @@ export class LocalTmuxBackend implements Tmux {
   constructor(options: LocalTmuxBackendOptions) {
     this.options = Object.freeze({
       executable: nonEmpty(options.executable ?? "tmux", "tmux executable"),
+      forceUtf8: options.forceUtf8 ?? false,
       ...(options.socketPath === undefined
         ? {}
         : { socketPath: nonEmpty(options.socketPath, "tmux socket path") }),
@@ -325,9 +330,9 @@ export class LocalTmuxBackend implements Tmux {
   }
 
   private connectionArgs(): readonly string[] {
-    return this.options.socketPath === undefined
-      ? []
-      : ["-S", this.options.socketPath];
+    const args = this.options.socketPath === undefined ? [] : ["-S", this.options.socketPath];
+    if (this.options.forceUtf8) args.push("-u");
+    return args;
   }
 
   private run(
@@ -511,9 +516,9 @@ function createTarget(
   options: ResolvedOptions,
 ): TmuxTarget {
   const target = `${session}:${window}.${pane.startsWith("%") ? "0" : pane}`;
-  const prefix = options.socketPath === undefined
-    ? shellQuote(options.executable)
-    : `${shellQuote(options.executable)} -S ${shellQuote(options.socketPath)}`;
+  let prefix = shellQuote(options.executable);
+  if (options.socketPath !== undefined) prefix += ` -S ${shellQuote(options.socketPath)}`;
+  if (options.forceUtf8) prefix += " -u";
   return Object.freeze({
     sessionId,
     session,

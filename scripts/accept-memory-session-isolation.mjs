@@ -10,7 +10,7 @@ import { createAgentLoopPipeline } from "../dist/composition/agent-loop-standalo
 import { Runtime } from "../dist/core/runtime/runtime.js";
 import { ToolRegistry } from "../dist/core/tools/registry.js";
 import { MemoryRuntime, InMemoryStateStore } from "../dist/memory/index.js";
-import { MemoryWriteTool, captureCurrentSessionEvidence } from "../dist/memory/consumers/model-tools.js";
+import { MemoryWriteTool, captureCurrentSessionEvidence } from "../dist/memory/consumers/memory-write-tool-entry.js";
 import { hash } from "../dist/memory/validation.js";
 
 test("Memory note follows the Application Session lease, never the default data root", async () => {

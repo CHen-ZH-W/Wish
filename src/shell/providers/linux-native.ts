@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -77,6 +77,9 @@ interface ResolvedOptions {
   readonly limits: ShellResourceLimits;
 }
 
+// Selected by the provider, never by a command or by deserialized plugin settings.
+type Isolation = "linux-native" | "task-container";
+
 /** Process-local Linux implementation reusable by standalone and Cordis graphs. */
 export class LinuxNativeShellBackend implements Shell {
   readonly policy: ShellPolicy;
@@ -86,14 +89,15 @@ export class LinuxNativeShellBackend implements Shell {
   constructor(
     private readonly filesystem: Filesystem,
     options: LinuxNativeShellOptions = {},
+    isolation: Isolation = "linux-native",
   ) {
     if (process.platform !== "linux") {
       throw new ShellUnavailableError(
         "Linux Native Shell is only available on Linux",
       );
     }
-    this.options = resolveOptions(options);
-    this.policy = createPolicy(filesystem, this.options.limits);
+    this.options = resolveOptions(isolation === "task-container" ? {} : options);
+    this.policy = createPolicy(filesystem, this.options.limits, isolation);
   }
 
   async preflight(
@@ -113,10 +117,29 @@ export class LinuxNativeShellBackend implements Shell {
       request.cwd ?? processCapability.cwd ?? request.context.workspace.root,
       request, this.filesystem,
     );
+    const requestedTimeout = request.timeoutSeconds ?? processCapability.timeoutSeconds;
+    if (this.policy.backend === "task-container") {
+      // A direct process cannot enforce a narrower grant than the container itself.
+      const { requirements } = request.capabilities;
+      if (request.context.permissions.profile !== "full-access" ||
+          !requirements.some(r => r.capability === "filesystem.read" && r.paths.includes("/")) ||
+          !requirements.some(r => r.capability === "filesystem.write" && r.paths.includes("/")) ||
+          !requirements.some(r => r.capability === "network.connect" && r.hosts.includes("*")) ||
+          !requirements.some(r => r.capability === "external.side_effect" && r.resources.includes("*"))) {
+        throw new ShellPermissionDeniedError("Direct task commands require full container access");
+      }
+      throwIfAborted(request.signal);
+      return Object.freeze({
+        command, cwd,
+        ...(requestedTimeout === undefined ? {} : {
+          timeoutSeconds: positiveNumber(requestedTimeout, "Shell timeoutSeconds"),
+        }),
+        readPaths: Object.freeze(["/"]), writePaths: Object.freeze(["/"]),
+        networkEnabled: true, policyVersion: this.policy.version,
+      });
+    }
     const timeoutSeconds = resolveTimeout(
-      request.timeoutSeconds ?? processCapability.timeoutSeconds,
-      this.options.defaultTimeoutSeconds,
-      this.options.limits.maxTimeoutSeconds,
+      requestedTimeout, this.options.defaultTimeoutSeconds, this.options.limits.maxTimeoutSeconds,
     );
     const readPaths = await preflightScopes(
       request,
@@ -187,7 +210,7 @@ export class LinuxNativeShellBackend implements Shell {
         args: prepared.args,
         cwd: prepared.cwd,
         env: prepared.environment ?? process.env,
-        timeoutSeconds: request.spec.timeoutSeconds,
+        ...(request.spec.timeoutSeconds === undefined ? {} : { timeoutSeconds: request.spec.timeoutSeconds }),
         onData: request.onData,
         ...(request.signal === undefined ? {} : { signal: request.signal }),
       });
@@ -229,6 +252,17 @@ export class LinuxNativeShellBackend implements Shell {
         "Shell command Spec belongs to another policy generation",
       );
     }
+    if (this.policy.backend === "task-container") {
+      // Preserve the image's PATH, toolchains, proxy and working directory.
+      return Object.freeze({
+        executable: existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh",
+        args: Object.freeze(["-c", request.spec.command]),
+        cwd: request.spec.cwd,
+      });
+    }
+    if (request.spec.timeoutSeconds === undefined) {
+      throw new ShellInvalidInputError("Native Shell requires a resolved timeout");
+    }
     await assertLauncher(this.options.launcherPath);
     const runtimeDirectory = await mkdtemp(join(tmpdir(), "wish-shell-terminal-"));
     const filesystemPolicy = this.filesystem.policy;
@@ -262,13 +296,13 @@ export class LinuxNativeShellBackend implements Shell {
         "--cpu-seconds",
         `${Math.ceil(request.spec.timeoutSeconds) + 1}`,
         "--max-processes",
-        `${this.policy.resourceLimits.maxProcesses}`,
+        `${this.options.limits.maxProcesses}`,
         "--max-open-files",
-        `${this.policy.resourceLimits.maxOpenFiles}`,
+        `${this.options.limits.maxOpenFiles}`,
         "--max-file-size-bytes",
-        `${this.policy.resourceLimits.maxFileSizeBytes}`,
+        `${this.options.limits.maxFileSizeBytes}`,
         "--max-memory-bytes",
-        `${this.policy.resourceLimits.maxMemoryBytes}`,
+        `${this.options.limits.maxMemoryBytes}`,
         "--",
         "/bin/sh",
         "-lc",
@@ -293,9 +327,9 @@ export class LinuxNativeShell extends ShellService {
   private readonly backend: LinuxNativeShellBackend;
   private readonly work: PluginWorkOwner;
 
-  constructor(ctx: Context, config: Config = {}) {
+  constructor(ctx: Context, config: Config = {}, isolation: Isolation = "linux-native") {
     super(ctx);
-    this.backend = new LinuxNativeShellBackend(ctx.filesystem, config);
+    this.backend = new LinuxNativeShellBackend(ctx.filesystem, config, isolation);
     this.policy = this.backend.policy;
     this.work = new PluginWorkOwner(ctx, { code: "shell_native", codeReload: true });
   }
@@ -363,8 +397,18 @@ function resolveOptions(options: LinuxNativeShellOptions): ResolvedOptions {
 function createPolicy(
   filesystem: Filesystem,
   resourceLimits: ShellResourceLimits,
+  isolation: Isolation,
 ): ShellPolicy {
-  const values = {
+  const values = isolation === "task-container" ? {
+    schemaVersion: 1 as const,
+    backend: "task-container" as const,
+    filesystem: "container" as const,
+    network: "container" as const,
+    environment: "inherit" as const,
+    automaticPermissionProfiles: ["full-access" as const],
+    resourceLimits: Object.freeze({}),
+    filesystemPolicyVersion: filesystem.policy.version,
+  } : {
     schemaVersion: 1 as const,
     backend: "linux-native" as const,
     filesystem: "path-scoped" as const,

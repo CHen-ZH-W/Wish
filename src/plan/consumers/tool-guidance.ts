@@ -12,8 +12,8 @@ export default {
       order: 500,
       requiredTools: ["enter_plan_mode"],
       content: [
-        "Use enter_plan_mode when the user asks for a plan or wants a human-reviewed plan before implementation.",
-        "Do not enter Plan mode solely because the task has multiple steps. Plan review is a human decision; submitting a Plan does not authorize execution.",
+        "Save or revise a plan with update_plan in ordinary work. Planning, Todo, child delegation and execution do not require a mode switch or a task graph.",
+        "Use enter_plan_mode only for a requested read-only planning phase. Exit with exit_plan_mode when the user wants to proceed. Only request_plan_review submits for explicit human review.",
         "For a read-only analysis request, inspect the evidence and deliver the findings directly in your response. A Plan review is not required to answer the user.",
       ].join("\n"),
     });

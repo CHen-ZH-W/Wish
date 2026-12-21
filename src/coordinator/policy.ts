@@ -1,4 +1,3 @@
-import type { CapabilityKind } from "../permissions/authorization.js";
 import type {
   PermissionPolicyContribution,
   PermissionPolicySnapshot,
@@ -21,25 +20,8 @@ export const COORDINATOR_DELEGATION_TOOL_NAMES = Object.freeze([
   "send_agent",
   "stop_agent",
   "collect_agent",
+  "wait_agent",
 ] as const);
-
-export const ACTIVE_COORDINATOR_TOOL_NAMES = Object.freeze([
-  "read",
-  "grep",
-  "web_fetch",
-  "web_search",
-  ...COORDINATOR_DELEGATION_TOOL_NAMES,
-  "read_coordinator",
-  "exit_coordinator_mode",
-] as const);
-
-export const ACTIVE_COORDINATOR_CAPABILITIES = Object.freeze([
-  "filesystem.read",
-  "web.search",
-  "web.fetch",
-  "runtime.read",
-  "runtime.control",
-] as const satisfies readonly CapabilityKind[]);
 
 interface CoordinatorPolicyFacts {
   readonly active: boolean;
@@ -48,7 +30,8 @@ interface CoordinatorPolicyFacts {
 
 export function createCoordinatorPermissionPolicy(
   coordinator: Coordinator,
-  controls: () => readonly CoordinatorModeControl[] = () => [],
+  // Kept for consumers registered before Coordinator became advisory.
+  _controls?: () => readonly CoordinatorModeControl[],
 ): PermissionPolicyContribution {
   const contribution: PermissionPolicyContribution = {
     id: COORDINATOR_PERMISSION_POLICY_ID,
@@ -61,20 +44,6 @@ export function createCoordinatorPermissionPolicy(
       return Object.freeze({
         id: COORDINATOR_PERMISSION_POLICY_ID,
         revision: revision(facts),
-        ...(facts.active
-          ? {
-              delegation: Object.freeze({ availableTools: Object.freeze([...input.availableTools]), allowedCapabilities: Object.freeze([...input.allowedCapabilities]) }),
-              availableTools: Object.freeze(input.availableTools.filter((name) =>
-                (ACTIVE_COORDINATOR_TOOL_NAMES as readonly string[]).includes(name) || controls().some(control => control.toolName === name)
-              )),
-              allowedCapabilities: Object.freeze(
-                input.allowedCapabilities.filter((capability) =>
-                  (ACTIVE_COORDINATOR_CAPABILITIES as readonly CapabilityKind[])
-                    .includes(capability)
-                ),
-              ),
-            }
-          : {}),
         metadata: Object.freeze(facts),
       });
     },
@@ -89,22 +58,7 @@ export function createCoordinatorPermissionPolicy(
       if ((COORDINATOR_TOOL_NAMES as readonly string[]).includes(toolName)) {
         return authorizeCoordinatorTool(toolName, input, projected, current);
       }
-      const restrictive = projected.active || current.active ||
-        projected.stateVersion !== current.stateVersion;
-      if (!restrictive) return allowed();
-      if (!(ACTIVE_COORDINATOR_TOOL_NAMES as readonly string[]).includes(toolName) && !controls().some(control => control.toolName === toolName)) {
-        return denied(`Coordinator mode does not allow Tool ${JSON.stringify(toolName)}`);
-      }
-      if (input.capabilities.requirements.some((requirement) =>
-        !(ACTIVE_COORDINATOR_CAPABILITIES as readonly CapabilityKind[])
-          .includes(requirement.capability) ||
-        (requirement.capability === "runtime.control" &&
-          !(requirement.resources ?? []).every((resource) =>
-            resource.startsWith("coordinator.") || resource.startsWith("subagents.") || controls().some(control => control.toolName === toolName && resource.startsWith(control.resourcePrefix))
-          ))
-      )) {
-        return denied("Coordinator mode does not allow this Tool capability");
-      }
+      // Coordination is advisory. Parent authority still comes from Host and other policies.
       return allowed();
     },
   };

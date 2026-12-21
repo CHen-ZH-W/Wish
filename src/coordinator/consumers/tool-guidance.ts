@@ -11,8 +11,7 @@ export default {
       order: 530,
       requiredTools: ["enter_coordinator_mode"],
       content: [
-        "Use enter_coordinator_mode when the current Run's work is chiefly delegating to and reconciling child Agents.",
-        "Entering this mode restricts direct editing and shell execution. Do not enter solely to make one bounded child-Agent call.",
+        "Delegate with spawn_agent directly. Optional Coordinator reminders are only needed when explicitly requested. They do not change your ability to perform independent work.",
       ].join("\n"),
     });
   },

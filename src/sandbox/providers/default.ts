@@ -30,10 +30,10 @@ export class DefaultSandboxPolicyBackend implements SandboxPolicy {
       filesystemPolicyVersion: filesystem.policy.version,
       shellPolicyVersion: shell.policy.version,
       shellBackend: shell.policy.backend,
-      filesystem: "profile-path-scoped" as const,
+      filesystem: shell.policy.filesystem === "container" ? "container" as const : "profile-path-scoped" as const,
       network: shell.policy.network === "per-call"
         ? "all-or-none" as const
-        : "none" as const,
+        : shell.policy.network,
       web: "grant-scoped-provider" as const,
     };
     this.policy = Object.freeze({

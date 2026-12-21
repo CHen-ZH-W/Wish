@@ -23,6 +23,8 @@ import type {
 import type { WishToolExecutionContext } from "../../../composition/tool-context.js";
 import type { RunContinuation } from "../../../core/runtime/continuation.js";
 
+import { waitForAgents, type WaitAgentsInput } from "./wait.js";
+
 export const SUBAGENT_TOOL_NAMES = Object.freeze([
   "spawn_agent",
   "list_agents",
@@ -30,9 +32,11 @@ export const SUBAGENT_TOOL_NAMES = Object.freeze([
   "send_agent",
   "stop_agent",
   "collect_agent",
+  "wait_agent",
 ] as const);
 
 export interface SpawnAgentToolInput {
+  readonly dispatch?: "direct" | "workflow";
   readonly task: string;
   /** Existing Todo item whose progress follows this child execution. */
   readonly todoId?: string;
@@ -69,7 +73,7 @@ export interface AgentToolOutput {
 export interface SubagentToolOptions {
   readonly subagents: Subagents;
   /** Optional host dispatch port; the Tool never owns scheduling state. */
-  readonly dispatch?: (request: SpawnSubagentRequest, context: WishToolExecutionContext, grant: ToolAuthorizationGrant) => Promise<SubagentRecord | AgentToolOutput>;
+  readonly dispatch?: (request: SpawnSubagentRequest, context: WishToolExecutionContext, grant: ToolAuthorizationGrant, dispatch?: "direct" | "workflow") => Promise<SubagentRecord | AgentToolOutput>;
   readonly completionObserver?: SubagentToolCompletionObserver;
   readonly todoProgress?: {
     validate(link: { sessionId: string; runId: string; userTurnId: string; itemId: string }): Promise<void>;
@@ -93,6 +97,7 @@ const SPAWN_SCHEMA = JSON.stringify({
   type: "object",
   properties: {
     task: { type: "string", minLength: 1, description: "Bounded task for the child Agent" },
+    dispatch: { type: "string", enum: ["direct", "workflow"], description: "Default direct. Choose workflow only for explicit durable scheduling when the Workflow adapter is enabled." },
     todoId: { type: "string", minLength: 1, description: "Optional current-turn Todo item id. Its status follows this child automatically; starting it completes earlier unbound in-progress items." },
     role: { type: "string", minLength: 1, description: "Short role label, for example reviewer or tester" },
     model: { type: "string", minLength: 1, description: "Optional provider/model reference" },
@@ -158,9 +163,9 @@ export function createSubagentTools(
     {
       name: "spawn_agent",
       description:
-        "Start one bounded child Agent in a transparent terminal execution. If a Todo list exists, pass the matching todoId so Host progress follows the child and closes earlier unbound work. Read-only children can inspect with read/grep but cannot use bash; a shell-enabled child needs a parent-permitted execution profile. Returns the child id plus copyable attach and capture commands; the Host delivers its result before your next model step. Use list_agents or collect_agent after context compaction.",
+        "Start one bounded child Agent in a transparent terminal execution. If a Todo list exists, pass the matching todoId so Host progress follows the child and closes earlier unbound work. Read-only children can inspect with read/grep but cannot use bash; a shell-enabled child needs a parent-permitted execution profile. Returns immediately after launch. Continue independent work. Results arrive automatically in the current turn. Use wait_agent when blocked. Use list_agents or collect_agent after context compaction.",
       inputSchemaJson: SPAWN_SCHEMA,
-      executionMode: "sequential",
+      executionMode: "parallel",
       recoveryPolicy: "needs-reconciliation",
       parse: parseSpawn,
       resolveCapabilities(input: SpawnAgentToolInput) {
@@ -205,7 +210,8 @@ export function createSubagentTools(
             ...(input.availableTools === undefined ? {} : { availableTools: input.availableTools }),
             ...(signal === undefined ? {} : { signal }),
           };
-          const record = await (options.dispatch ? options.dispatch(request, context, grant!) : subagents.spawn(request));
+          if (!options.dispatch && input.dispatch === "workflow") throw new Error("Workflow dispatch unavailable");
+          const record = await (options.dispatch ? options.dispatch(request, context, grant!, input.dispatch ?? "direct") : subagents.spawn(request));
           if ("content" in record) {
             const warning = todoLink && record.workflowRunId
               ? await bindTodoWorkflow(options.todoProgress!, todoLink, record.workflowRunId)
@@ -262,6 +268,34 @@ export function createSubagentTools(
         } catch (error: unknown) {
           throw toolError(error);
         }
+      },
+    },
+    {
+      name: "wait_agent",
+      description: "Wait for any (default) or all selected child Agents. Pass ids for specific children, or omit to wait on currently active children. Optional timeoutMs only ends this wait. Results arrive separately.",
+      inputSchemaJson: JSON.stringify({ type: "object", additionalProperties: false, properties: {
+        ids: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, uniqueItems: true },
+        mode: { type: "string", enum: ["any", "all"] },
+        timeoutMs: { type: "integer", minimum: 1, maximum: 2147483647 },
+      } }),
+      executionMode: "sequential",
+      recoveryPolicy: "retry-safe",
+      parse(input): ToolInputParseResult<WaitAgentsInput> {
+        if (unknownKey(input, ["ids", "mode", "timeoutMs"]) !== undefined ||
+          (input.ids !== undefined && (!Array.isArray(input.ids) || !input.ids.length || !input.ids.every(identifierValue) ||
+            new Set(input.ids).size !== input.ids.length)) ||
+          (input.mode !== undefined && input.mode !== "any" && input.mode !== "all") ||
+          (input.timeoutMs !== undefined && (typeof input.timeoutMs !== "number" || !Number.isInteger(input.timeoutMs) ||
+            input.timeoutMs < 1 || input.timeoutMs > 2147483647))) return invalid("Invalid wait_agent selection or timeout");
+        return { ok: true, input: input as WaitAgentsInput };
+      },
+      resolveCapabilities() { return readCapability("subagents.wait"); },
+      async execute(input: WaitAgentsInput, context, grant, signal) {
+        assertCapability(grant, "wait_agent", "runtime.read", "subagents.wait");
+        try {
+          const { agents, timedOut, interrupted } = await waitForAgents(subagents, owner(context), input, signal, context.runContinuation?.onSteering);
+          return textOutput(JSON.stringify({ timedOut, interrupted, agents: agents.map(r => ({ id: r.id, status: r.result?.status ?? r.status })) }));
+        } catch (error: unknown) { throw toolError(error); }
       },
     },
     readTool("capture_agent", CAPTURE_SCHEMA, parseCapture, async (input, context, signal) => {
@@ -419,8 +453,9 @@ function controlIdTool(
 }
 
 function parseSpawn(input: Readonly<Record<string, unknown>>): ToolInputParseResult<SpawnAgentToolInput> {
-  const unknown = unknownKey(input, ["task", "todoId", "role", "model", "permissionProfile", "availableTools"]);
+  const unknown = unknownKey(input, ["task", "todoId", "role", "model", "permissionProfile", "availableTools", "dispatch"]);
   if (unknown !== undefined) return invalid(`Unknown field: ${unknown}`);
+  if (input.dispatch !== undefined && input.dispatch !== "direct" && input.dispatch !== "workflow") return invalid("Invalid dispatch strategy");
   if (!nonBlank(input.task)) return invalid("task must not be empty");
   if (input.todoId !== undefined && !identifierValue(input.todoId)) return invalid("todoId must be non-empty trimmed text");
   if (input.role !== undefined && !identifierValue(input.role)) return invalid("role must be non-empty trimmed text");
@@ -435,6 +470,7 @@ function parseSpawn(input: Readonly<Record<string, unknown>>): ToolInputParseRes
   )) return invalid("availableTools must contain at most 64 non-empty identifiers");
   return { ok: true, input: Object.freeze({
     task: input.task as string,
+    ...(input.dispatch ? { dispatch: input.dispatch } : {}),
     ...(input.todoId === undefined ? {} : { todoId: input.todoId as string }),
     ...(input.role === undefined ? {} : { role: input.role as string }),
     ...(input.model === undefined ? {} : { model: input.model as string }),

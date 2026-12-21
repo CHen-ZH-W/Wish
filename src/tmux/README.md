@@ -7,7 +7,7 @@ tmux 管理持久终端，模型和用户都可以列出、截取画面、连接
 ## 角色与职责
 
 ```text
-Shell Provider -> prepared sandbox launcher -> Local Tmux Provider -> Tmux Service <- Consumers
+Shell Provider -> prepared command -> Local Tmux Provider -> Tmux Service <- Consumers
                                           private TmuxCommandRunner
 ```
 
@@ -17,10 +17,9 @@ Service 提供与具体 Provider 无关的会话、目标、终端元数据、�
 浏览器中的用户终端 PTY 由独立的 User Terminal 领域管理，不通过本 Service 连接。
 
 面向模型的启动 Consumer 通过 `process.exec`、文件系统、网络、外部副作用和运行控制能力
-声明原始命令。授权后，Shell 消费这份确切的一次性 Grant，准备 Linux 原生沙箱启动器。
-Tmux 不接收未经检查的 Shell 字符串。
-中央 tmux 服务可以保有窗格，但实际任务通过准备好的启动器执行；真实验收还验证受限窗格
-无法借助 tmux socket 创建无沙箱限制的窗口。
+声明原始命令。授权后，Shell 消费这份确切的一次性 Grant，准备可执行文件和参数。
+普通会话使用 Linux 原生沙箱启动器，受限窗格无法借助 tmux socket 创建无沙箱限制的窗口。
+独立评测容器的完整权限命令与 Bash 共用容器的环境和隔离策略。
 
 ## 可观察性
 

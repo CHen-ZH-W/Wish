@@ -43,8 +43,9 @@ try {
   };
 
   assertImpact(inspection, "include:plan-storage", {
-    includes: ["include:plan-mode-adapters", "include:tool-tasks-update"],
-    excludes: ["include:tasks-storage", "include:tool-tasks", "include:workflow-schedulers"],
+    includes: ["include:plan-mode-adapters", "include:tasks-plan-controls"],
+    excludes: ["include:tasks-storage", "include:tool-tasks", "include:tool-tasks-update",
+      "include:workflow-schedulers", "include:workflow-graph-scheduler", "include:tool-workflow-start"],
   });
   assertImpact(inspection, "include:workflow-schedulers", {
     includes: ["include:tool-workflow-controls"],
@@ -88,6 +89,15 @@ try {
   assert.equal(ctx.get("plan").modeControls().some(control => control.toolName === "tasks_read" || control.toolName === "tasks_update"), false);
   await change("include:tasks-plan-controls", "enabled");
   assert.equal(ctx.get("plan").modeControls().filter(control => control.toolName === "tasks_read").length, 1);
+
+  await change("include:plan-storage", "disabled");
+  assert.equal(ctx.get("plan"), undefined);
+  for (const name of ["tasks_read", "tasks_update", "workflow_start", "spawn_agent", "wait_agent"]) {
+    assert.ok(tools().includes(name), name + " should remain available without Plan");
+  }
+  assert.equal(tools().includes("enter_plan_mode"), false);
+  await change("include:plan-storage", "enabled");
+  assert.ok(tools().includes("enter_plan_mode"));
 
   const subagents = ctx.get("subagents"), subagentsFiber = root.loader.resolve("include:subagents-runtime").fiber;
   await change("include:subagent-launcher-cli", "disabled");

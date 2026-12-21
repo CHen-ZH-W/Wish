@@ -1,12 +1,12 @@
 # Subagent 模型工具 Consumer
 
-本模块把 `SubagentsService` 的语义能力暴露为六个职责明确的模型工具：
-`spawn_agent`、`list_agents`、`capture_agent`、`send_agent`、`stop_agent` 和 `collect_agent`。
+本模块把 `SubagentsService` 的能力暴露为七个工具。
+`spawn_agent` 创建子 Agent，`list_agents`、`capture_agent`、`send_agent`、`stop_agent`、
+`wait_agent` 和 `collect_agent` 用于观察、交互、停止、等待和读取结果。
 
-一个稳定的 Consumer 管理全部六个工具注册。`spawn_agent` 通过 `subagentToolDispatch` 派发：
-Workflow 适配器 `workflow-subagent-tools` 默认启用，由插件管理控制，不需要额外环境变量。
-适配器加载时接入持久化调度；停用后，新调用直接使用 `Subagents.spawn`，
-无需替换工具 Consumer，也不改变模型可见的工具集合。
+`spawn_agent` 默认直接调用 Subagents，无需 Plan、Coordinator 或 Workflow。
+仅在明确指定 `dispatch: "workflow"` 时使用已加载的 `workflow-subagent-tools` 适配器。
+适配器不可用时显式派发会报错。插件启停不改变普通调用的路径和基础工具集合。
 
 此 Consumer 由 Subagents 领域维护，不属于 `src/tools`。
 `WISH_SUBAGENT_TOOLS_ENABLED=0` 可独立卸载它。
@@ -23,7 +23,7 @@ Workflow 适配器 `workflow-subagent-tools` 默认启用，由插件管理控�
 未显式选择工具时，会排除所需功能不可用的工具贡献；显式请求这类工具时，
 会在启动前失败并报告缺少的功能名称。
 当前 CLI 子 Agent 是一次性执行，不提供 Plan 审核或 Session 恢复功能，
-因此其组装后的工具集合不包含 Plan 控制工具。
+没有 Plan 状态时也不会装配草稿工具。
 解析后的集合会作为子 Agent 的显式允许列表传入，并继续接受正常的执行授权检查。
 
 读取操作需要 `runtime.read`；创建、发送输入和停止需要 `runtime.control`，
@@ -34,15 +34,18 @@ Workflow 适配器 `workflow-subagent-tools` 默认启用，由插件管理控�
 每次操作都会把当前 Agent、Session、Run 和 Workspace 身份传给 `SubagentsService`。
 领域 Runtime 负责归属校验，对不属于调用方的 ID 返回未找到，避免泄露其存在。
 
-`spawn_agent` 在启动前通过 Core 的通用 `RunContinuation` 端口取得 UserTurn 完成等待。
-领域 Runtime 监测执行 Provider 并发布结构化生命周期事件，`subagents/adapters` 中的结果桥接器
-订阅这些事件。在完成、失败、保留的进程已退出但没有结果，或超时时，
-它提交一次内部的下一 Step continuation，并释放等待。
-需要等待的子 Agent 尚未结束时，父级不会发起下一次模型请求，也不会完成当前 UserTurn。
-多个子 Agent 可以并行运行，已接纳的结果进入同一个 UserTurn。
-Session 来源信息和 WebUI 会区分这些 Host 提交的数据与可见用户输入。
-结果转交器关闭时释放等待，但不会杀死可独立观察的终端执行。
-它先订阅事件再重新读取子 Agent 记录，确保派发后、订阅前已经结束的子 Agent 也能被观察到。
+`spawn_agent` 通过 `RunContinuation` 登记后台任务。父 Agent 可以继续工作，
+子 Agent 完成后把结构化结果送入当前 UserTurn 的下一 Step。结果桥接器先订阅事件再读回记录，
+覆盖派发后立即结束的情况。父 Agent 尝试结束回复时，仍有未交付结果才等待，取消会唤醒等待。
+结果转交不设置默认倒计时，关闭桥接器会释放等待，保留可独立观察的终端。
+
+需要依赖结果时调用 `wait_agent`，可指定本 Run 的 `ids`、`mode: "any" | "all"` 和可选的 `timeoutMs`。
+默认等待调用时仍在运行的任一子 Agent。没有待等任务时立即返回。超时和用户新指令均不会停止子 Agent。
+`collect_agent` 用于读取完整结果。会话来源标识区分内部结果与用户消息。
+
+直接派发允许多个有写权限的子 Agent 共同工作，仍遵守 Host 和 Subagents 的并发上限。
+它们共享同一工作区。分工时应避免同时修改同一文件，系统没有自动合并或独立 worktree。
+显式 Workflow 的并发与写入规则见 [Workflow](../../../workflow/README.md)。
 
 ## 验证
 

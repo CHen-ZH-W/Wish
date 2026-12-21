@@ -91,7 +91,7 @@ export async function mountWishBrowser(element: HTMLElement): Promise<() => Prom
   // Tool exposure is independent of UI code availability.
   for (const name of ["read", "write", "edit", "grep", "bash"]) root.effect(() => bindToolAvailability(root, [name], [`include:tool-${name}`]));
   root.effect(() => bindToolAvailability(root, ["list_skills", "read_skill"], ["include:skills-tools"]));
-  root.effect(() => bindToolAvailability(root, ["spawn_agent", "list_agents", "capture_agent", "send_agent", "stop_agent", "collect_agent"], ["include:tool-subagents"]));
+  root.effect(() => bindToolAvailability(root, ["spawn_agent", "list_agents", "capture_agent", "send_agent", "stop_agent", "collect_agent", "wait_agent"], ["include:tool-subagents"]));
   try {
     await connection.start();
     await Promise.all([root.get("wishManagement")!.refresh(), root.get("wishSettings")!.refresh(), root.get("wishSession")!.readiness.whenSettled()]);

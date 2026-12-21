@@ -151,8 +151,8 @@ export function snapshotPlanState(value: unknown): PlanState {
   const document = state.document === undefined
     ? undefined
     : snapshotPlanDocument(state.document);
-  if (!active && document !== undefined && document.approvedAt === undefined) {
-    throw new TypeError("An inactive Plan document must be approved");
+  if (state.modeVersion !== undefined && (!Number.isSafeInteger(state.modeVersion) || state.modeVersion < 0 || state.modeVersion > state.version!)) {
+    throw new TypeError("Invalid Plan mode version");
   }
   if (active && state.exitedAt !== undefined) {
     throw new TypeError("An active Plan cannot have exitedAt");
@@ -162,6 +162,7 @@ export function snapshotPlanState(value: unknown): PlanState {
     sessionId: requireIdentifier(state.sessionId, "Plan Session id"),
     version: positiveInteger(state.version, "Plan state version"),
     active,
+    ...(state.modeVersion === undefined ? {} : { modeVersion: state.modeVersion }),
     ...(state.goal === undefined ? {} : { goal: requireText(state.goal, "Plan goal") }),
     enteredAt: timestamp(state.enteredAt, "Plan enteredAt"),
     ...(state.exitedAt === undefined ? {} : { exitedAt: timestamp(state.exitedAt, "Plan exitedAt") }),
@@ -176,7 +177,7 @@ function snapshotReview(review: PlanReview, document: PlanDocument | undefined, 
   }
   if ((review.status === "pending" || review.status === "approved") &&
       (!document || review.planVersion !== document.version || review.digest !== document.digest ||
-       active !== (review.status === "pending"))) throw new TypeError("Review and Plan disagree");
+       (review.status === "pending" ? !active : !document.approvedAt))) throw new TypeError("Review and Plan disagree");
   return Object.freeze({
     id: requireIdentifier(review.id, "Review id"), status: review.status,
     planVersion: positiveInteger(review.planVersion, "Review Plan version"),

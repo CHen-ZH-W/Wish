@@ -14,6 +14,8 @@ import {
   SUBAGENT_TOOL_NAMES,
 } from "../dist/subagents/consumers/model-tools/index.js";
 
+import { waitForAgents } from "../dist/subagents/consumers/model-tools/wait.js";
+
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const target = Object.freeze({
@@ -267,14 +269,16 @@ test("the stable dispatch port switches committed scheduler strategies without r
       async dispatch() { calls.push("workflow-new"); return { content: [] }; } });
     assert.equal(dispatch.activeStrategy, "workflow");
     await dispatch.dispatch(request, context, grant);
+    await dispatch.dispatch(request, context, grant, "workflow");
     successorActive = true;
-    await dispatch.dispatch(request, context, grant);
+    await dispatch.dispatch(request, context, grant, "workflow");
     removeSuccessor();
-    await dispatch.dispatch(request, context, grant);
+    await dispatch.dispatch(request, context, grant, "workflow");
     oldActive = false;
+    await assert.rejects(dispatch.dispatch(request, context, grant, "workflow"), /unavailable/u);
     await dispatch.dispatch(request, context, grant);
     removeOld();
-    assert.deepEqual(calls, ["direct", "workflow-old", "workflow-new", "workflow-old", "direct"]);
+    assert.deepEqual(calls, ["direct", "direct", "workflow-old", "workflow-new", "workflow-old", "direct"]);
   } finally { await root.fiber.dispose(); }
 });
 
@@ -464,4 +468,55 @@ test("Subagent result relay observes a child that settled before subscription", 
   assert.equal(resumptions.length, 1);
   assert.match(resumptions[0].text, /already done/u);
   await relay.close();
+});
+
+test("wait_agent releases both subscriptions on steering and cancellation without stopping children", async () => {
+  const owner = { parentAgentId: record.parentAgentId, parentRunId: record.parentRunId,
+    parentSessionId: record.parentSessionId, workspaceRoot: record.workspaceRoot };
+  let subscriptions = 0, steer;
+  const service = {
+    async list() { return [record]; },
+    subscribe() { subscriptions++; return () => { subscriptions--; }; },
+  };
+  const onSteering = listener => {
+    steer = listener;
+    subscriptions++;
+    return () => { steer = undefined; subscriptions--; };
+  };
+  const controller = new AbortController();
+  const wait = () => waitForAgents(service, owner, {}, controller.signal, onSteering);
+  const interrupted = wait();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(subscriptions, 2);
+  steer();
+  assert.deepEqual(await interrupted, { timedOut: false, interrupted: true, agents: [record] });
+  assert.equal(subscriptions, 0);
+  const cancelled = wait();
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort(new Error("Run cancelled"));
+  await assert.rejects(cancelled, /Run cancelled/u);
+  assert.equal(subscriptions, 0);
+});
+
+test("wait_agent filters ownership, waits for any or all and removes subscriptions on timeout", async () => {
+  let listener, closed = 0;
+  const records = [record, { ...record, id: "child-2" }];
+  const fixture = harness({ async list() { return records; },
+    subscribe(next) { listener = next; return () => { listener = undefined; closed++; }; } });
+  const pending = fixture.execute("wait_agent", { mode: "all", ids: records.map(item => item.id) });
+  await new Promise(resolve => setImmediate(resolve));
+  listener({ record: { ...record, status: "failed", parentRunId: "other" } });
+  listener({ record: { ...records[1], status: "stopped" } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, 0);
+  listener({ record: { ...record, status: "exited" } });
+  assert.equal((await pending).ok, true);
+  const any = fixture.execute("wait_agent", { mode: "any" });
+  await new Promise(resolve => setImmediate(resolve));
+  listener({ record: { ...records[1], status: "failed" } });
+  assert.equal((await any).ok, true);
+  assert.equal((await fixture.execute("wait_agent", { ids: ["foreign"] })).ok, false);
+  const timeout = await fixture.execute("wait_agent", { timeoutMs: 5 });
+  assert.equal(JSON.parse(timeout.output.content[0].text).timedOut, true);
+  assert.equal(closed, 4);
 });

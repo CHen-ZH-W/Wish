@@ -234,7 +234,6 @@ export class SessionPermissions extends Service {
       fields: [{
         key: "default-profile",
         label: "新会话默认权限",
-        description: "只影响之后创建的会话；完全访问允许工作区外写入，敏感路径仍受保护。",
         type: "enum",
         options: available.map((profile) => Object.freeze({ value: profile, label: permissionProfileLabel(profile) })),
         default: deploymentDefault,

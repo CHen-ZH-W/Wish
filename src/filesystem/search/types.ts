@@ -7,8 +7,8 @@ export interface FilesystemSearchPolicy {
   readonly version: string;
   readonly backend: "local-node";
   readonly filesystemPolicyVersion: string;
-  readonly maxFiles: number;
-  readonly maxDirectories: number;
+  readonly maxFiles?: number;
+  readonly maxDirectories?: number;
 }
 
 export interface SearchTextRequest {

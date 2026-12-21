@@ -85,7 +85,7 @@ const PERMISSIONS_SCHEMA = {
   additionalProperties: false,
 };
 
-const START_SCHEMA = JSON.stringify({
+const START_SCHEMA = {
   type: "object",
   properties: {
     command: { type: "string", minLength: 1, description: "Long-running shell command" },
@@ -95,7 +95,7 @@ const START_SCHEMA = JSON.stringify({
   },
   required: ["command"],
   additionalProperties: false,
-});
+};
 
 const LIST_SCHEMA = JSON.stringify({ type: "object", properties: {}, additionalProperties: false });
 const ID_SCHEMA = JSON.stringify({
@@ -127,24 +127,28 @@ const SEND_SCHEMA = JSON.stringify({
 export function createTmuxTools(
   options: TmuxToolOptions,
 ): readonly ToolDefinition<string, any, TmuxToolOutput, WishToolExecutionContext>[] {
+  const { maxTimeoutSeconds } = options.shell.policy.resourceLimits;
+  const timeout = maxTimeoutSeconds === undefined ? {} : { timeoutSeconds: maxTimeoutSeconds };
   return Object.freeze([
     {
       name: "tmux_start",
       description:
         "Start a long-running or interactive command in a Wish-managed tmux terminal. The command keeps the current Shell permission boundary, appears in the session sidebar, remains discoverable after context compaction, and retains its final screen until tmux_stop or manual deletion.",
-      inputSchemaJson: START_SCHEMA,
+      inputSchemaJson: JSON.stringify(options.shell.policy.backend === "task-container"
+        ? { ...START_SCHEMA, properties: { ...START_SCHEMA.properties, permissions: undefined } }
+        : START_SCHEMA),
       executionMode: "sequential",
       recoveryPolicy: "needs-reconciliation",
       parse: parseStart,
       resolveCapabilities(input: StartInput, context) {
-        const permissions = resolveBashPermissions(input);
+        const permissions = resolveBashPermissions(input, options.shell.policy);
         return {
           requirements: [
             {
               capability: "process.exec" as const,
               commands: [input.command],
               cwd: context.cwd,
-              timeoutSeconds: options.shell.policy.resourceLimits.maxTimeoutSeconds,
+              ...timeout,
             },
             ...(permissions.readPaths.length === 0 ? [] : [{
               capability: "filesystem.read" as const,
@@ -173,7 +177,7 @@ export function createTmuxTools(
           const spec = await options.shell.resolve({
             command: input.command,
             cwd: context.cwd,
-            timeoutSeconds: options.shell.policy.resourceLimits.maxTimeoutSeconds,
+            ...timeout,
             context,
             grant,
             ...(signal === undefined ? {} : { signal }),

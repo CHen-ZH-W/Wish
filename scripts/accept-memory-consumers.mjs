@@ -65,12 +65,14 @@ test("Memory projection is bounded reference data, excludes pending and does not
   assert.doesNotMatch(JSON.stringify(await provider.provide({ ...input, request: undefined })), /not visible yet/);
 });
 
-test("Plan and Coordinator permit read controls but reject stale Memory write calls", async () => {
+test("Plan blocks Memory writes while Coordinator preserves the Host permission scope", async () => {
   const controls = () => ["memory_read", "memory_search"].map(toolName => ({ toolName, resourcePrefix: "memory." }));
   for (const policy of [createPlanPermissionPolicy({ get: async () => ({ active: true, version: 1 }) }, controls), createCoordinatorPermissionPolicy({ get: async () => ({ active: true, version: 1 }) }, controls)]) {
     const projection = await policy.project({ request: { subject: ctx.permissions.subject }, availableTools: ["memory_read", "memory_search", "memory_write"], allowedCapabilities: ["runtime.read", "runtime.control"] });
-    assert.deepEqual(projection.availableTools, ["memory_read", "memory_search"]);
+    const planning = policy.id === "plan-mode";
+    if (planning) assert.deepEqual(projection.availableTools, ["memory_read", "memory_search"]);
+    else assert.equal(projection.availableTools, undefined);
     const result = await policy.authorize({ context: ctx, call: { name: "memory_write" }, capabilities: { requirements: [{ capability: "runtime.control", resources: ["memory.memory_write:default:tests"] }] } }, projection);
-    assert.equal(result.status, "denied");
+    assert.equal(result.status, planning ? "denied" : "allowed");
   }
 });

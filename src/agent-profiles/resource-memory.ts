@@ -10,13 +10,15 @@ import { digest } from "./validation.js";
 
 /** Each Worker gets a private initial state. No handle to production Memory is acquired. */
 export default class ProfileMemory extends MemoryService {
-  static readonly Config = s.object({ resourcesJson: s.string().required() });
+  static readonly Config = s.object({ resourcesJson: s.string().required(), readOnly: s.boolean() });
   readonly libraryId: string;
+  readonly sealedReadOnly: boolean;
   readonly initialStateDigest: string;
   private readonly runtime: MemoryRuntime;
   private readonly owner: PluginWorkOwner;
-  constructor(ctx: Context, config: { readonly resourcesJson: string }) {
+  constructor(ctx: Context, config: { readonly resourcesJson: string; readonly readOnly?: boolean }) {
     super(ctx);
+    this.sealedReadOnly = config.readOnly === true;
     const initial = validateProfileResources(JSON.parse(config.resourcesJson)).memory;
     this.initialStateDigest = digest(initial);
     this.libraryId = initial.kind === "empty" ? "profile-memory" : initial.snapshot.libraryId;
@@ -25,6 +27,7 @@ export default class ProfileMemory extends MemoryService {
       async read(signal) { signal?.throwIfAborted(); return state; },
       async commit(value, expected, signal) {
         signal?.throwIfAborted();
+        if (config.readOnly) throw new Error("evaluation_memory_read_only");
         if (state.revision !== expected || value.revision !== expected + 1) throw new Error("profile_memory_revision_conflict");
         state = value;
       }, async close() {},

@@ -22,9 +22,8 @@ export interface SubagentToolDispatchStrategy {
 }
 
 /**
- * Stable Tool-facing port. Optional schedulers contribute dispatch policy; they never
- * register another copy of the model Tools. With no active contribution, dispatch
- * falls back to the Subagents domain port.
+ * Direct calls always use Subagents. An explicitly requested Workflow must have
+ * a committed scheduler. Registering one never changes the default route.
  */
 export class SubagentToolDispatchService extends Service {
   private readonly strategies: SubagentToolDispatchStrategy[] = [];
@@ -39,6 +38,7 @@ export class SubagentToolDispatchService extends Service {
     super(ctx, "subagentToolDispatch");
   }
 
+  /** Available optional strategy, or direct when none is installed. */
   get activeStrategy(): string {
     return this.current()?.id ?? "direct";
   }
@@ -60,12 +60,17 @@ export class SubagentToolDispatchService extends Service {
     request: SpawnSubagentRequest,
     context: WishToolExecutionContext,
     grant: ToolAuthorizationGrant,
+    route: "direct" | "workflow" = "direct",
   ): Promise<SubagentToolDispatchResult> {
     const assembled = this.compose(request, context);
-    const strategy = this.current();
-    return strategy
-      ? strategy.dispatch(assembled, context, grant)
-      : this.subagents.spawn(assembled);
+    if (route === "workflow") {
+      const strategy = this.current();
+      if (!strategy) throw new Error("Workflow dispatch unavailable");
+      return strategy.dispatch(assembled, context, grant);
+    }
+    return this.subagents.spawn({ ...assembled, ...(grant.subject?.id ? {
+      idempotencyKey: `direct/${request.parentSessionId}/${request.parentRunId}/${grant.subject.id}`,
+    } : {}) });
   }
 
   private compose(

@@ -631,10 +631,15 @@ test("real browser mounts Cordis slots, disables actual Skills, restores UI, and
     await page.locator("select#models-default-model").selectOption("deepseek/deepseek-v4-pro");
     await page.waitForFunction(() => document.querySelector("#models-max-output")?.value === "16K");
     await page.getByRole("button", { name: "通用设置", exact: true }).click();
+    // Make the previous revision stay visible briefly while the next selection is attempted.
+    await page.route("**/api/management/settings", async route => {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await route.continue();
+    }, { times: 1 });
     await page.locator("select#webui-appearance-font-size").selectOption("extra-large");
+    await page.locator("select#webui-appearance-language").selectOption("en-US");
     await page.locator("html[data-font-size=extra-large]").waitFor();
     assert.ok(Math.abs(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)) - 18) < 0.1);
-    await page.locator("select#webui-appearance-language").selectOption("en-US");
     await page.locator("html[lang=en-US]").waitFor();
     await page.getByRole("heading", { name: "General settings", exact: true }).waitFor();
     await page.getByLabel("Text size", { exact: true }).waitFor();

@@ -5,13 +5,13 @@ import { TaskGraphScheduler } from "../task-graph-scheduler.js";
 import type {} from "./schedulers.js";
 
 export default class WorkflowGraphScheduler extends WorkflowGraphSchedulerService {
-  static readonly inject = ["workflow", "workflowScheduler", "plan", "tasks"];
+  static readonly inject = ["workflow", "workflowScheduler", "tasks"];
   readonly graphs: TaskGraphScheduler;
   private detachProjector: (() => void) | undefined;
 
   constructor(ctx: Context) {
     super(ctx);
-    this.graphs = new TaskGraphScheduler(ctx.plan, ctx.tasks, ctx.workflowScheduler.children, ctx.workflow.state);
+    this.graphs = new TaskGraphScheduler(() => ctx.get("plan"), ctx.tasks, ctx.workflowScheduler.children, ctx.workflow.state);
     let closing: Promise<void> | undefined;
     const attach = () => {
       this.detachProjector ??= ctx.workflowScheduler.children.attachProjector(run => this.graphs.project(run));

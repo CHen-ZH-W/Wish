@@ -107,7 +107,8 @@ Host 可调用 `registerSource({ id, list, read, snapshot })` 附加 `SkillSourc
   POST 沿用 WebUI 的同源和管理令牌校验，客户端不能指定写入根目录。
 - `consumers/webui/`：独立 React-free Client Model 通过 Connection 浏览技能库；页面与
   专属侧栏按 Wish／记忆生成分组，使用既有 Markdown 展示正文并保留可展开的原文。
-  文件夹或单个 `SKILL.md` 导入成功后立即更新目录并打开正文；离线、Host 替换及卸载
+  在 Skills 侧栏顶部选择「导入 Skill」，可在主区域选择本地文件夹或单个 `SKILL.md`。
+  导入成功后立即更新目录并打开正文。离线、Host 替换及卸载
   撤销旧操作，迟到结果不能覆盖新目录。切页保留当前标签页内的导入草稿。
   停用 Skills UI Consumer 会一并撤销全局入口、目录侧栏和正文视图。
 

@@ -9,12 +9,12 @@ import type { Tasks, TaskSpec } from "../types.js";
 
 type TaskToolName = "tasks_read" | "tasks_update";
 
-function definitions(tasks: Tasks, names: readonly TaskToolName[], plan?: Plan): readonly ToolDefinition<string, any, unknown, WishToolExecutionContext>[] {
+function definitions(tasks: Tasks, names: readonly TaskToolName[], plan?: Plan | (() => Plan | undefined)): readonly ToolDefinition<string, any, unknown, WishToolExecutionContext>[] {
   return names.map((name) => ({
     name, description: name === "tasks_read" ? "Read the versioned task graph and runtime-owned execution states."
-      : "In Plan mode, replace the task graph and attach its exact version to the saved Plan. Requires a saved Plan first. Each task declares dependencies and execution role/readOnly/timeoutMs. Does not execute tasks.",
+      : "Save an independent dependency graph. Set attachToPlan for a version-bound human review. Defaults to attachment only while planning with a saved document. Each task declares dependencies and execution role/readOnly/timeoutMs. Does not execute tasks.",
     inputSchemaJson: JSON.stringify(name === "tasks_read" ? { type: "object", properties: {}, additionalProperties: false } : {
-      type: "object", properties: { expectedVersion: { type: "integer", minimum: 0 }, tasks: { type: "array", maxItems: 100, items: {
+      type: "object", properties: { attachToPlan: { type: "boolean" }, expectedVersion: { type: "integer", minimum: 0 }, tasks: { type: "array", maxItems: 100, items: {
         type: "object", properties: { id: { type: "string" }, title: { type: "string" }, description: { type: "string" },
           dependencies: { type: "array", items: { type: "string" } }, execution: { type: "object", properties: {
             role: { type: "string" }, readOnly: { type: "boolean" }, timeoutMs: { type: "integer", minimum: 1, maximum: 86400000 },
@@ -23,9 +23,10 @@ function definitions(tasks: Tasks, names: readonly TaskToolName[], plan?: Plan):
     }), executionMode: "sequential" as const, recoveryPolicy: name === "tasks_read" ? "retry-safe" as const : "needs-reconciliation" as const,
     parse(input) {
       try {
-        const keys = name === "tasks_read" ? [] : ["tasks", "expectedVersion"];
+        const keys = name === "tasks_read" ? [] : ["tasks", "expectedVersion", "attachToPlan"];
         if (Object.keys(input).some((key) => !keys.includes(key))) throw new Error("Unknown task input");
         if (name === "tasks_update") {
+          if (input.attachToPlan !== undefined && typeof input.attachToPlan !== "boolean") throw new Error("Invalid attachToPlan");
           normalizeTasks(input.tasks as TaskSpec[]);
           if (!Number.isSafeInteger(input.expectedVersion) || (input.expectedVersion as number) < 0) throw new Error("Invalid expected graph version");
         }
@@ -37,11 +38,12 @@ function definitions(tasks: Tasks, names: readonly TaskToolName[], plan?: Plan):
       assertActiveToolAuthorizationGrant(grant!);
       const sessionId = context.permissions.subject.sessionId;
       if (name === "tasks_update") {
-        const current = await plan!.get({ sessionId });
-        if (!current?.active || !current.document) throw new Error("Save a Plan before editing tasks");
-        await plan!.feedback({ sessionId, text: "Task graph is being revised", actor: "tasks-consumer" });
-        const graph = await tasks.replace(sessionId, input.tasks, input.expectedVersion);
-        await plan!.update({ sessionId, expectedPlanVersion: current.document.version, markdown: current.document.markdown, artifacts: [
+        const plans = typeof plan === "function" ? plan() : plan;
+        const current = await plans?.get({ sessionId });
+        const attach = input.attachToPlan ?? !!(current?.active && current.document);
+        if (attach && !current?.document) throw new Error("Save a Plan before attaching tasks");
+        const graph = await tasks.replace(sessionId, input.tasks, input.expectedVersion, !attach);
+        if (attach && plans && current?.document) await plans.update({ sessionId, expectedPlanVersion: current.document.version, markdown: current.document.markdown, artifacts: [
           ...(current.document.artifacts ?? []).filter((ref) => ref.kind !== "tasks"),
           { kind: "tasks", id: sessionId, version: graph.version, digest: graph.digest },
         ] });
@@ -53,7 +55,7 @@ function definitions(tasks: Tasks, names: readonly TaskToolName[], plan?: Plan):
 }
 
 export function createTaskReadTool(tasks: Tasks) { return definitions(tasks, ["tasks_read"])[0]!; }
-export function createTaskUpdateTool(tasks: Tasks, plan: Plan) { return definitions(tasks, ["tasks_update"], plan)[0]!; }
+export function createTaskUpdateTool(tasks: Tasks, plan?: Plan | (() => Plan | undefined)) { return definitions(tasks, ["tasks_update"], plan)[0]!; }
 /** Standalone composition compatibility; product entries register these slices separately. */
 export function createTaskTools(tasks: Tasks, plan: Plan): readonly ToolDefinition<string, any, unknown, WishToolExecutionContext>[] {
   return definitions(tasks, ["tasks_read", "tasks_update"], plan);

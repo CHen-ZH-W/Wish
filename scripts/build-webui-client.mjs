@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 
 // Composition metadata only; implementations stay in their owning modules.
 const modules = [
+  ["evaluation", "EvaluationClientUi", ["include:evaluation-webui-control"]],
   ["skills", "SkillsClientUi", ["include:skills-local", "include:skills-webui-control"]],
   ["models", "ModelsClientUi", ["include:models", "include:models-webui-control"]],
   ["web", "WebSearchClientUi", ["include:web-search-settings"]],
@@ -13,6 +14,7 @@ const modules = [
   ["context", "ContextOccupancyClientUi", ["include:context-occupancy-webui-control"]],
   ["system-prompt", "SystemPromptHistoryClientUi", ["include:system-prompt-history-webui-control"]],
   ["todo", "TodoClientUi", ["include:todo-session-feature"]],
+  ["plan", "PlanClientUi", ["include:plan-session-feature"]],
   ["goal", "GoalClientUi", ["include:goal-session-feature"]],
   ["interactions", "InteractionsClientUi", ["include:interactions", "include:interaction-session-feature"]],
   ["approval", "ApprovalClientUi", ["include:webui"]],
@@ -30,7 +32,7 @@ const modules = [
 const outdir = resolve("dist/apps/webui/public");
 const entryPoints = { "core/client": "src/apps/webui/client/main.tsx" };
 for (const item of modules) entryPoints[`modules/${item.id}`] = item.file;
-const css = `${await readFile("node_modules/@xterm/xterm/css/xterm.css", "utf8")}\n${await readFile("src/apps/webui/public/app.css", "utf8")}\n${await readFile("src/skills/consumers/webui/style.css", "utf8")}\n${await readFile("src/interactions/consumers/webui/style.css", "utf8")}`;
+const css = `${await readFile("node_modules/@xterm/xterm/css/xterm.css", "utf8")}\n${await readFile("src/apps/webui/public/app.css", "utf8")}\n${await readFile("src/evaluation/consumers/webui/style.css", "utf8")}\n${await readFile("src/plan/consumers/webui/style.css", "utf8")}\n${await readFile("src/skills/consumers/webui/style.css", "utf8")}\n${await readFile("src/interactions/consumers/webui/style.css", "utf8")}`;
 const shellRevision = createHash("sha256").update(css).digest("hex");
 // One build graph means one React/Cordis runtime. A shared/core change changes the
 // core URL; an open browser refuses to mix it with its already-loaded runtime.

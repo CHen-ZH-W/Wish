@@ -40,7 +40,14 @@ export default {
   name: "memory-subagent-resources",
   inject: ["memory", "subagentLauncher"],
   apply(ctx: Context): void {
-    if (!ctx.memory.sharedLibrary) return;
+    if (!ctx.memory.sharedLibrary) {
+      // A sealed evaluation profile already carries the same read-only bytes
+      // into every child. Advertise the feature without attaching a live path.
+      if ("sealedReadOnly" in ctx.memory && ctx.memory.sealedReadOnly === true) {
+        ctx.subagentLauncher.registerResourceProvider({ id: "memory", runtimeFeatures: ["memory.read"], prepare: async () => [] });
+      }
+      return;
+    }
     const resources = new SubagentMemoryResources({ memory: ctx.memory });
     const work = new PluginWorkOwner(ctx, { code: "memory_subagent_resources", codeReload: true, close: () => resources.close() });
     ctx.subagentLauncher.registerResourceProvider({ id: "memory", runtimeFeatures: ["memory.read"],

@@ -26,7 +26,7 @@ import { basicToolContext } from "./support/basic-tool-context.mjs";
 const scope = Object.freeze({ runId: "run", userTurnId: "turn", stepId: "step" });
 let callOrdinal = 0;
 
-async function executeLocal(root, filesystem, search, input, signal) {
+async function executeLocal(root, filesystem, search, input, signal, profile) {
   const registry = new ToolRegistry();
   registry.register(createGrepTool({ search }));
   const snapshot = registry.captureSnapshot({ authorityVersion: "authority-1" });
@@ -48,12 +48,31 @@ async function executeLocal(root, filesystem, search, input, signal) {
     },
   }).execute({
     call: parsed.call,
-    context: basicToolContext(root, { filesystem }),
+    context: basicToolContext(root, { filesystem, profile }),
     scope,
     snapshot,
     ...(signal === undefined ? {} : { signal }),
   });
 }
+
+test("task search streams an explicitly linked tree without host traversal caps", async t => {
+  const root = await mkdtemp(join(tmpdir(), "wish-grep-task-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const filesystem = new LocalFilesystemBackend({}, root);
+  const search = new LocalFilesystemSearchBackend(filesystem);
+  assert.equal(search.policy.maxFiles, undefined);
+  assert.equal(search.policy.maxDirectories, undefined);
+  await mkdir(join(root, "data"));
+  await symlink("data", join(root, "alias"));
+  await symlink(".", join(root, "data/cycle"));
+  await writeFile(join(root, "data/.env"), "fixture-value");
+  await writeFile(join(root, "data/text"), "fixture-value");
+  const run = provider => executeLocal(root, filesystem, provider, { path: "alias", pattern: "fixture-value" }, undefined, "full-access");
+  const result = await run(search);
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.match(result.output.content[0].text, /\.env:1:/u);
+  assert.equal((await run(new LocalFilesystemSearchBackend(filesystem, { maxFiles: 1 }))).ok, false);
+});
 
 test("Local Filesystem Search is deterministic and bound to Filesystem generation", () => {
   const filesystem = new LocalFilesystemBackend();

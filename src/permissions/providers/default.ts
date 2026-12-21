@@ -516,12 +516,6 @@ function evaluate(
   if (permissions.profile === "approval-required") {
     return readOnly && !elevatedEffect ? "allow" : "ask";
   }
-  if (permissions.profile === "workspace-write") {
-    return input.call.name === "enter_plan_mode" ||
-        input.call.name === "exit_plan_mode"
-      ? "ask"
-      : "allow";
-  }
   return "allow";
 }
 

@@ -197,11 +197,15 @@ export function Conversation({ model, settings, slots, drafts }: { model: Sessio
     }));
   }), [slots, state.selectedId, contributions.sessionSidebarItems, sidebarKinds]);
   if (!state.selectedId && state.loading) return null;
-  if (!state.selectedId && state.filter === "archived") return <section className="empty-state"><Icon name="archive" /><h1>{t("还没有归档会话", "No archived sessions")}</h1><p>{t("归档后的会话会按工作区显示在侧栏中，聊天记录可以随时查看。", "Archived sessions appear by workspace in the sidebar. Their conversation history remains available.")}</p><ErrorNotice text={state.error ? readableError(state.error) : null} /></section>;
+  if (!state.selectedId && state.filter === "archived") return <section className="feature-page">
+    <header className="feature-page-header"><h1>{t("还没有归档会话", "No archived sessions")}</h1></header>
+    <p>{t("归档后的会话会按工作区显示在侧栏中，聊天记录可以随时查看。", "Archived sessions appear by workspace in the sidebar. Their conversation history remains available.")}</p>
+    <ErrorNotice text={state.error ? readableError(state.error) : null} />
+  </section>;
   if (!state.selectedId) return <section className="empty-state"><Icon name="trace" /><h1>{t("还没有选择会话", "No session selected")}</h1><p>{t("新会话需要先绑定工作区；确认前不会在 Host 中留下空会话。", "Choose a workspace before starting a session. No empty Host session is created until you send a message.")}</p><ErrorNotice text={error} /><button className="primary" disabled={!state.available || state.working} onClick={() => slots.openPanel("new-session")}>{t("新建会话", "New session")}</button></section>;
   return <section ref={conversation} className={`conversation ${sidebarOpen ? "session-sidebar-open" : "session-sidebar-closed"}${sidebarFullscreen ? " session-sidebar-fullscreen" : ""}`} style={{ "--session-sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
     <div className="conversation-main" inert={sidebarOpen && (sidebarOverlay || sidebarFullscreen)}>
-      <header className="ledger-header">
+      <header className="ledger-header" data-archived={archived || undefined}>
         <div className="ledger-header-title"><h1>{session?.title || t("会话", "Conversation")}</h1><p className="muted workspace-path" title={session?.scope}>{session?.scope}</p></div>
         <ConversationViewTabs slots={slots} current="conversation" archived={archived} />
         <div className="ledger-header-actions">{archived || active ? <span className={`run-state ${active ? "running" : ""}`}>{archived ? t("已归档", "Archived") : t("运行中", "Running")}</span> : null}{!sidebarOpen ? <button ref={sidebarToggle} className="icon-button session-sidebar-toggle" aria-label={t("打开会话侧栏", "Open session sidebar")} title={t("打开会话侧栏", "Open session sidebar")} aria-expanded={false} aria-controls={sidebarId} onClick={openSidebar}><Icon name="panel-right-open" /></button> : null}</div>

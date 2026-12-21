@@ -3,12 +3,15 @@ import { ManagedToolOwner } from "../../tools/managed.js";
 import { assertActiveToolAuthorizationGrant } from "../../core/tools/authorization.js";
 import type { ToolDefinition } from "../../core/tools/tool.js";
 import type { WishToolExecutionContext } from "../../composition/tool-context.js";
-import type { MemoryCurationService } from "../curation/service.js";
 import type { Memory, MemoryEvidence } from "../types.js";
 import { hash, identity, text, version } from "../validation.js";
 import { modelMemoryFiles } from "../files.js";
 import { searchMemoryFiles, type MemorySearchInput } from "../retrieval.js";
 
+interface MemoryNoteWriter {
+  addNote(input: { operationId: string; text: string; evidence: readonly MemoryEvidence[]; appliesTo?: string },
+    signal?: AbortSignal): Promise<{ noteId: string; status: "recorded" }>;
+}
 export interface MemoryProposalEvidenceSource {
   capture(context: WishToolExecutionContext, signal?: AbortSignal): Promise<readonly MemoryEvidence[]>;
 }
@@ -41,7 +44,7 @@ const schemas = {
   memory_write: { note: { type: "string", minLength: 1 } },
 };
 type Name = keyof typeof schemas;
-export function createMemoryTools(memory: Memory, evidence?: MemoryProposalEvidenceSource, curation?: Pick<MemoryCurationService, "addNote">): readonly ToolDefinition<string, MemoryToolInput, MemoryToolOutput, WishToolExecutionContext>[] {
+export function createMemoryTools(memory: Memory, evidence?: MemoryProposalEvidenceSource, curation?: MemoryNoteWriter): readonly ToolDefinition<string, MemoryToolInput, MemoryToolOutput, WishToolExecutionContext>[] {
   const names: Name[] = ["memory_search", "memory_read", "memory_list", ...(evidence && curation ? ["memory_write" as const] : [])];
   return Object.freeze(names.map((name): ToolDefinition<string, MemoryToolInput, MemoryToolOutput, WishToolExecutionContext> => ({
     name,
@@ -144,21 +147,4 @@ export const MemoryReadTools = { name: "memory-read-tools", inject: ["memory", "
   for (const tool of createMemoryTools(ctx.memory)) owner.register(tool, undefined, {
     requires: ["memory.read"], requiredCapabilities: ["runtime.read"],
   });
-} };
-/** The composition root supplies the active Session lease; default storage roots are never guessed. */
-export async function captureCurrentSessionEvidence(context: WishToolExecutionContext, signal?: AbortSignal): Promise<readonly MemoryEvidence[]> {
-    if (!context.sessionHistory) throw new Error("Memory note requires a Host-bound current Session history view");
-    const subject = context.permissions.subject;
-    const history = await context.sessionHistory.read(signal);
-    if (history.sessionId !== subject.sessionId) throw new Error("Memory evidence Session does not match the current Step");
-    const records = history.records.filter(item => item.kind === "message" && item.runId === subject.runId);
-    if (!records.length) throw new Error("Memory note requires committed Session evidence");
-    return Object.freeze([{ kind: "session" as const, id: `${subject.sessionId}:${subject.runId}`, revision: history.historyRevision, digest: hash(records), throughSequence: records.at(-1)!.sequence }]);
-}
-export const MemoryWriteTool = { name: "memory-write-tool", inject: ["memory", "tools", "memoryCuration"], apply(ctx: Context) {
-  const evidence: MemoryProposalEvidenceSource = { capture: captureCurrentSessionEvidence };
-  new ManagedToolOwner(ctx, { code: "memory_write_tool", codeReload: true })
-    .register(createMemoryTools(ctx.memory, evidence, ctx.memoryCuration).find(tool => tool.name === "memory_write")!, undefined, {
-      requires: ["memory.read"], requiredCapabilities: ["runtime.read", "runtime.control"],
-    });
 } };

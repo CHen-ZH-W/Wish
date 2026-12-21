@@ -55,13 +55,13 @@ const WEB_SEARCH_INPUT_SCHEMA = JSON.stringify({
   additionalProperties: false,
 });
 
-const WEB_FETCH_INPUT_SCHEMA = JSON.stringify({
+const webFetchInputSchema = (task: boolean) => JSON.stringify({
   type: "object",
   properties: {
     url: {
       type: "string",
       minLength: 1,
-      description: "Absolute public HTTP or HTTPS URL to read",
+      description: task ? "Absolute HTTP or HTTPS URL to read" : "Absolute public HTTP or HTTPS URL to read",
     },
   },
   required: ["url"],
@@ -137,11 +137,14 @@ export function createWebFetchTool(
   WishToolExecutionContext
 > {
   const specs = new WeakMap<WebFetchToolInput, WebFetchSpec>();
+  const services = options.fetch.policy.taskServices;
   return {
     name: "web_fetch",
-    description:
-      "Read one public HTTP or HTTPS resource through the configured SSRF-resistant Web Fetch provider.",
-    inputSchemaJson: WEB_FETCH_INPUT_SCHEMA,
+    description: services === undefined
+      ? "Read one public HTTP or HTTPS resource through the configured SSRF-resistant Web Fetch provider."
+      : "Read HTTP or HTTPS resources on public hosts or localhost in this task container." +
+        (services.length ? " Task services: " + services.join(", ") + "." : ""),
+    inputSchemaJson: webFetchInputSchema(services !== undefined),
     executionMode: "parallel",
     recoveryPolicy: "retry-safe",
     parse: parseWebFetchInput,

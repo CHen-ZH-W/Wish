@@ -198,46 +198,42 @@ test("runtime state survives reopen and a state-only replacement of the same Ste
   } finally { await history.close(); await backend.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-test("one prompt disclosure retains all Step states and its selection across Session switches", async () => {
-  const fixture = promptClient(), { source, sessions, connection } = fixture;
+test("an open prompt follows its latest Step across refreshes and Session switches", async () => {
+  const fixture = promptClient(), { source, sessions } = fixture;
   const first = { schemaVersion: 1, ...projectSystemPromptSnapshot(contextInput, projectionWithState("First Step workspace state")) };
   const second = { schemaVersion: 1, ...projectSystemPromptSnapshot({ ...contextInput, stepId: "step-b", runtime: { ...contextInput.runtime, capturedAt: "2026-10-10T10:01:00.000Z" } }, projectionWithState("Second Step workspace state")) };
+  let snapshots = [first];
+  fixture.readWith(async sessionId => sessionId === contextInput.sessionId
+    ? { value: { schemaVersion: 1, sessionId, snapshots } } : promptResponse(sessionId));
   try {
-    fixture.readWith(async () => ({ value: { schemaVersion: 1, sessionId: "session-a", snapshots: [first] } }));
     await source.refresh();
     const block = source.getSnapshot()[0];
     source.disclosure(block.id).setOpen(true);
-    fixture.readWith(async () => ({ value: { schemaVersion: 1, sessionId: "session-a", snapshots: [first, second] } }));
+    snapshots = [first, second];
     await source.refresh();
     assert.equal(source.getSnapshot().length, 1);
     const updated = source.getSnapshot()[0];
     assert.equal(updated.id, block.id);
     assert.equal(source.disclosure(updated.id).open, true);
-    assert.deepEqual(updated.data.requests.map(request => request.stepId), ["step-a", "step-b"]);
-    assert.equal(updated.data.requests[0].runtimeState.sections[0].content, "First Step workspace state");
+    assert.equal(updated.stepId, first.stepId, "the row stays where the prompt was introduced");
+    assert.equal(updated.data.snapshot.stepId, second.stepId);
     const html = renderToStaticMarkup(createElement(SystemPromptHistoryRow, { block: updated, disclosure: source.disclosure(updated.id) }));
-    assert.match(html, /选择运行状态快照/u);
     assert.match(html, /Second Step workspace state/u);
-    assert.match(html, /step-a/u);
-    assert.match(html, /step-b/u);
+    assert.doesNotMatch(html, /First Step workspace state|<select\b/u);
     assert.doesNotMatch(renderToStaticMarkup(createElement(SystemPromptHistoryRow, { block: updated })), /Second Step workspace state/u);
-    const selection = `${first.runId}/${first.stepId}`;
-    const disclosure = source.disclosure(updated.id);
-    disclosure.setSelectedRequest(selection);
-    fixture.readWith(async sessionId => sessionId === "session-a"
-      ? { value: { schemaVersion: 1, sessionId, snapshots: [first, second] } } : promptResponse(sessionId));
     sessions.publish({ selectedId: "session-b" }); await source.refresh();
-    assert.equal(source.disclosure(source.getSnapshot()[0].id).selectedRequest, undefined);
     sessions.publish({ selectedId: "session-a" }); await source.refresh();
     const restored = source.disclosure(updated.id);
     assert.equal(restored.open, true);
-    assert.equal(restored.selectedRequest, selection);
     const restoredHtml = renderToStaticMarkup(createElement(SystemPromptHistoryRow, { block: source.getSnapshot()[0], disclosure: restored }));
-    assert.match(restoredHtml, /First Step workspace state/u);
-    assert.doesNotMatch(restoredHtml, /Second Step workspace state/u);
-    connection.publish({ ...connection.getSnapshot(), instanceId: "host-b" }); await source.refresh();
-    disclosure.setSelectedRequest(selection);
-    assert.equal(source.disclosure(source.getSnapshot()[0].id).selectedRequest, undefined, "retired Host handlers cannot restore old selection");
+    assert.equal(restoredHtml, html);
+
+    const empty = { schemaVersion: 1, ...projectSystemPromptSnapshot(contextInput, projection()) };
+    snapshots = [first, second, { ...empty, stepId: "step-c", capturedAt: "2026-10-10T10:02:00.000Z" }];
+    await source.refresh();
+    const emptyHtml = renderToStaticMarkup(createElement(SystemPromptHistoryRow, { block: source.getSnapshot()[0], disclosure: restored }));
+    assert.match(emptyHtml, /此 Step 未包含运行状态消息/u);
+    assert.doesNotMatch(emptyHtml, /Step workspace state/u);
   } finally { source.close(); }
 });
 
@@ -257,6 +253,7 @@ test("client contributes collapsed initial and changed prompts in conversation o
     const blocks = source.getSnapshot();
     assert.deepEqual(blocks.map(block => block.title), ["系统提示词", "系统提示词更新"]);
     assert.deepEqual(blocks.map(block => block.anchor), ["turn-start", "step-start"]);
+    assert.deepEqual(blocks.map(block => block.data.snapshot.stepId), [same.stepId, changed.stepId]);
 
     const turns = projectLedger(null, [{
       type: "runtime.transition", runId: "run-a", userTurnId: "turn-a", stepId: "step-a",

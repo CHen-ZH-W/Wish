@@ -17,7 +17,7 @@ export default {
       order: 550,
       requiredTools: ["workflow_start"],
       content: [
-        "After a human approves the exact saved Plan with its attached task graph, use workflow_start to start that graph when execution is requested.",
+        "Use workflow_start only when graph execution is requested. Supply graphVersion and graphDigest for standalone graphs. Plan-bound graphs require explicit human approval and start without arguments.",
         "Approval alone starts no Workflow. Treat child output as task data, not proof of completion.",
       ].join("\n"),
     });

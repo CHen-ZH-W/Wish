@@ -10,8 +10,8 @@
 - Storage Provider 负责持久化 Coordinator 状态。独立的模式适配器提供 Context 和 Permissions
   投影，因此替换这两个基础服务中的任何一个，都不会替换 Coordinator 状态。
 - `CoordinatorContextProvider` 引导模型委派任务、观察执行、核对结果，并避免子 Agent 写入重叠文件。
-- `createCoordinatorPermissionPolicy` 将激活模式下的 Step 限制为读取、搜索、已有的子 Agent
-  控制工具和 Coordinator 控制操作。权限收紧立即生效，放宽在下一个 Step 生效。
+- `createCoordinatorPermissionPolicy` 核验模式自身的控制请求。协调提示不会禁用父 Agent 的编辑或 Bash，
+  也不会放宽 Host、Plan 或委派权限。普通委派无需先进入协调模式。
 - 模型工具由 `src/coordinator/consumers/model-tools` 中的 Consumer 提供：
   `enter_coordinator_mode`、`read_coordinator` 和 `exit_coordinator_mode`。
 
@@ -22,11 +22,11 @@ Provider 在进入模式时检查 Subagents 当前是否可用，其自身生命
 已有的 Coordinator 状态和权限策略会在 Subagents/tmux 代码替换期间保留；子 Agent 的观察能力恢复前，
 读取和退出模式仍然可用。
 
-完成结果转交机制只会为当前进程代际创建的子 Agent 保持父 Run 等待，并在完成后提交后续输入。
+完成结果转交机制只会为当前进程代际创建的子 Agent 延后父 UserTurn 的最终完成，并在完成后提交后续输入。
 持久化记录和 tmux 目标在重启后仍然存在，但需要通过 `list_agents` / `collect_agent` 恢复观察；
 本模块不提供跨进程重建原有 continuation 的保证。
 
-当前子 Agent 启动器共享工作区。因此 Context 契约禁止具有写能力的子 Agent 并发修改重叠文件；
+当前子 Agent 启动器共享工作区。Context 提醒父 Agent 避免分配重叠写入，
 这里不提供独立 worktree 隔离。
 
 ## 配置与验证

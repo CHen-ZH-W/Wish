@@ -12,15 +12,12 @@ const MAX_EXPANDED_PROMPTS = 128;
 export interface SystemPromptDisclosureState {
   readonly identity: string;
   readonly open: boolean;
-  readonly selectedRequest: string | undefined;
   setOpen(open: boolean): void;
-  setSelectedRequest(requestId: string): void;
 }
 interface CachedPrompts { readonly snapshots: readonly SystemPromptSnapshot[]; readonly blocks: readonly LedgerBlock[] }
 export interface SystemPromptBlockData {
   readonly snapshot: SystemPromptSnapshot;
   readonly update: boolean;
-  readonly requests: readonly SystemPromptSnapshot[];
 }
 
 /** Browser projection of durable snapshots into generic conversation blocks. */
@@ -34,7 +31,6 @@ export class SystemPromptHistoryClientModel extends SnapshotStore<readonly Ledge
   private instanceId: string | null = null;
   private readonly cached = new Map<string, CachedPrompts>();
   private readonly expanded = new Map<string, Set<string>>();
-  private readonly selectedRequests = new Map<string, Map<string, string>>();
   private presentationEpoch = 0;
   private closed = false;
 
@@ -69,7 +65,7 @@ export class SystemPromptHistoryClientModel extends SnapshotStore<readonly Ledge
           ["control_not_found", "business_unavailable", "management_closed", "connection_closed"].includes(error.code))) {
           this.clearCache(); this.publish(Object.freeze([]));
         } else if (error instanceof ClientApiError && error.code === "session_not_found") {
-          this.cached.delete(sessionId); this.expanded.delete(sessionId); this.selectedRequests.delete(sessionId); this.publish(Object.freeze([]));
+          this.cached.delete(sessionId); this.expanded.delete(sessionId); this.publish(Object.freeze([]));
         }
       }
     });
@@ -90,7 +86,6 @@ export class SystemPromptHistoryClientModel extends SnapshotStore<readonly Ledge
     return {
       identity: `${epoch}/${sessionId ?? ""}/${blockId}`,
       open: !!sessionId && !!this.expanded.get(sessionId)?.has(blockId),
-      selectedRequest: sessionId ? this.selectedRequests.get(sessionId)?.get(blockId) : undefined,
       setOpen: open => {
         if (this.closed || epoch !== this.presentationEpoch || !sessionId || !this.cached.get(sessionId)?.blocks.some(block => block.id === blockId)) return;
         const expanded = this.expanded.get(sessionId) ?? new Set<string>();
@@ -99,16 +94,6 @@ export class SystemPromptHistoryClientModel extends SnapshotStore<readonly Ledge
         while (expanded.size > MAX_EXPANDED_PROMPTS) expanded.delete(expanded.values().next().value!);
         if (expanded.size) this.expanded.set(sessionId, expanded); else this.expanded.delete(sessionId);
       },
-      setSelectedRequest: requestId => {
-        if (this.closed || epoch !== this.presentationEpoch || !sessionId) return;
-        const block = this.cached.get(sessionId)?.blocks.find(block => block.id === blockId);
-        const data = block?.data as SystemPromptBlockData | undefined;
-        if (!data?.requests.some(request => `${request.runId}/${request.stepId}` === requestId)) return;
-        const selected = this.selectedRequests.get(sessionId) ?? new Map<string, string>();
-        selected.delete(blockId); selected.set(blockId, requestId);
-        while (selected.size > MAX_EXPANDED_PROMPTS) selected.delete(selected.keys().next().value!);
-        this.selectedRequests.set(sessionId, selected);
-      },
     };
   }
 
@@ -116,10 +101,10 @@ export class SystemPromptHistoryClientModel extends SnapshotStore<readonly Ledge
     this.cached.delete(sessionId); this.cached.set(sessionId, cached);
     while (this.cached.size > MAX_CACHED_SESSIONS) {
       const oldest = this.cached.keys().next().value!;
-      this.cached.delete(oldest); this.expanded.delete(oldest); this.selectedRequests.delete(oldest);
+      this.cached.delete(oldest); this.expanded.delete(oldest);
     }
   }
-  private clearCache(): void { this.cached.clear(); this.expanded.clear(); this.selectedRequests.clear(); this.presentationEpoch++; }
+  private clearCache(): void { this.cached.clear(); this.expanded.clear(); this.presentationEpoch++; }
 
   private readonly sync = (): void => {
     if (this.closed) return;
@@ -157,33 +142,32 @@ function sameSnapshots(left: readonly SystemPromptSnapshot[], right: readonly Sy
 }
 
 function projectSnapshots(snapshots: readonly SystemPromptSnapshot[]): readonly LedgerBlock[] {
-  const groups: Array<{ snapshot: SystemPromptSnapshot; update: boolean; requests: SystemPromptSnapshot[] }> = [];
-  let previousDigest: string | undefined;
-  let previousScope: SystemPromptSnapshot["dynamicTailScope"];
+  const groups: Array<{ first: SystemPromptSnapshot; latest: SystemPromptSnapshot }> = [];
   for (const snapshot of [...snapshots].sort((left, right) => left.capturedAt.localeCompare(right.capturedAt))) {
     if (!validSnapshot(snapshot)) continue;
-    if (snapshot.digest === previousDigest && snapshot.dynamicTailScope === previousScope) {
-      groups.at(-1)!.requests.push(snapshot);
-      continue;
+    const group = groups.at(-1);
+    if (group && snapshot.digest === group.first.digest && snapshot.dynamicTailScope === group.first.dynamicTailScope) {
+      group.latest = snapshot;
+    } else {
+      groups.push({ first: snapshot, latest: snapshot });
     }
-    const update = previousDigest !== undefined;
-    groups.push({ snapshot, update, requests: [snapshot] });
-    previousDigest = snapshot.digest;
-    previousScope = snapshot.dynamicTailScope;
   }
-  return Object.freeze(groups.map(({ snapshot, update, requests }) => Object.freeze({
-      id: `system-prompt/${encodeURIComponent(snapshot.sessionId)}/${snapshot.runId}/${snapshot.stepId}/${snapshot.digest}`,
-      turnId: `${snapshot.runId}/${snapshot.userTurnId}`,
-      stepId: snapshot.stepId,
-      runId: snapshot.runId,
-      time: snapshot.capturedAt,
+  return Object.freeze(groups.map(({ first, latest }, index) => {
+    const update = index > 0;
+    return Object.freeze({
+      id: `system-prompt/${encodeURIComponent(first.sessionId)}/${first.runId}/${first.stepId}/${first.digest}`,
+      turnId: `${first.runId}/${first.userTurnId}`,
+      stepId: first.stepId,
+      runId: first.runId,
+      time: first.capturedAt,
       kind: "system" as const,
       title: update ? "系统提示词更新" : "系统提示词",
       text: "",
       viewId: SYSTEM_PROMPT_LEDGER_VIEW,
       anchor: update ? "step-start" as const : "turn-start" as const,
-      data: Object.freeze({ snapshot, update, requests: Object.freeze(requests) }),
-    })));
+      data: Object.freeze({ snapshot: latest, update }),
+    });
+  }));
 }
 
 function validSnapshot(value: SystemPromptSnapshot): boolean {

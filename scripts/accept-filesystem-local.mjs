@@ -85,6 +85,51 @@ test("Local Filesystem policy is deterministic and deeply immutable", () => {
   assert.equal(first.policy.protectedNameExceptions.includes(".env.example"), true);
 });
 
+test("task files allow repository fixtures and aliases while enforcing canonical locks and directory grants", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "wish-filesystem-task-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const root = join(directory, "work");
+  const privateDir = join(directory, "verifier");
+  for (const name of [root, privateDir, join(root, ".git"), join(root, ".ssh"), join(root, "sub")]) await mkdir(name);
+  await writeFile(join(root, ".env"), "task=fixture");
+  await writeFile(join(root, ".git/HEAD"), "ref: refs/heads/main");
+  await writeFile(join(privateDir, "secret"), "private");
+  await writeFile(join(directory, ".env"), "private");
+  await symlink(".env", join(root, "dotenv"));
+  await symlink("sub", join(root, "alias"));
+  await symlink("..", join(root, "sub/up"));
+  await symlink(privateDir, join(root, "grading"));
+  await symlink(".ssh", join(root, "keys"));
+  await symlink("loop", join(root, "loop"));
+  const policy = { protectedPaths: [privateDir] };
+  const filesystem = new LocalFilesystemBackend(policy, root);
+  const context = basicToolContext(root, { filesystem, profile: "full-access" });
+  const read = (path, grantPath = path) => executeFilesystem({
+    root, filesystem, context, capability: "filesystem.read", path, grantPath,
+    operation: async (context, grant) => Buffer.from(await filesystem.readFile({ path, context, grant })).toString(),
+  });
+  const write = path => executeFilesystem({
+    root, filesystem, context, capability: "filesystem.write", path,
+    operation: (context, grant) => filesystem.writeFile({ path, context, grant, createParents: true, data: Buffer.from("ok") }),
+  });
+  assert.equal((await read("dotenv")).output, "task=fixture");
+  assert.equal((await read(".git/HEAD")).output, "ref: refs/heads/main");
+  assert.equal((await write("alias/new/result")).ok, true);
+  assert.equal(await readFile(join(root, "sub/new/result"), "utf8"), "ok");
+  assert.equal((await read("alias/new/result", "alias")).output, "ok");
+  assert.equal((await read("sub/up/.env", "sub")).ok, false);
+  for (const path of ["grading/secret", "../.env", "keys/key", "loop"]) {
+    assert.equal((await read(path)).ok, false, path);
+    assert.equal((await write(path)).ok, false, path);
+  }
+  assert.equal((await write("grading/new/output")).ok, false);
+  assert.equal(await readFile(join(privateDir, "secret"), "utf8"), "private");
+  const host = new LocalFilesystemBackend(policy);
+  for (const path of ["dotenv", ".env", ".git/HEAD", "alias/new/result"]) {
+    await assert.rejects(host.preflight({ path, access: "read", context: basicToolContext(root, { filesystem: host, profile: "full-access" }) }));
+  }
+});
+
 test("authorized reads, writes, parent creation, stat, and durability succeed", async () => {
   const root = await mkdtemp(join(tmpdir(), "wish-filesystem-local-"));
   const filesystem = new LocalFilesystemBackend();

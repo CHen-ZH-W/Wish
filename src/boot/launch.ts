@@ -1,6 +1,6 @@
 import type { ModelEnvironment } from "../models/types.js";
 
-export type Surface = "cli" | "webui";
+export type Surface = "cli" | "webui" | "evaluation";
 export type ProcessSignal = "SIGINT" | "SIGTERM" | "SIGHUP";
 export type ConfigurationSource = "option" | "environment" | "built-in";
 

@@ -47,8 +47,10 @@ export const HOST_PLUGIN_CATALOG = Object.freeze({
   "memory-curation-trigger": "../memory/consumers/curation-trigger.js",
   "memory-workflow-evidence": "../memory/consumers/workflow-evidence.js",
   "filesystem-local": "../filesystem/providers/local.js",
+  "filesystem-task-container": "../evaluation/container-filesystem.js",
   "filesystem-search-local": "../filesystem/search/providers/local.js",
   "shell-linux-native": "../shell/providers/linux-native.js",
+  "shell-task-container": "../evaluation/container-shell.js",
   "tmux-local": "../tmux/providers/local.js",
   "workspace-files-local": "../workspace-files/providers/local.js",
   "user-terminal-local": "../terminal/providers/local.js",
@@ -96,6 +98,7 @@ export const HOST_PLUGIN_CATALOG = Object.freeze({
   "coordinator-mode-adapters": "../coordinator/consumers/mode-adapters.js",
   "coordinator-session-feature": "../coordinator/consumers/session-feature.js",
   "web-fetch-http": "../web/providers/http-fetch.js",
+  "web-fetch-task-container": "../evaluation/container-web-fetch.js",
   "web-search-settings": "../web/settings.js",
   "web-search": "../web/providers/search.js",
   "models": "../models/service.js",
@@ -127,12 +130,19 @@ export const HOST_PLUGIN_CATALOG = Object.freeze({
   "workspace-files-webui-control": "../workspace-files/consumers/webui-control.js",
   "user-terminal-webui-control": "../terminal/consumers/webui-control.js",
   "cli": "../apps/cli/plugin.js",
+  "evaluation-webui-control": "../evaluation/consumers/webui-control.js",
+  "evaluation-workbench": "../evaluation/host.js",
+  "evaluation": "../evaluation/service.js",
+  "evaluation-deadline": "../evaluation/deadline.js",
+  "skills-evaluation": "../agent-profiles/resource-skills.js",
+  "memory-evaluation": "../agent-profiles/resource-memory.js",
   "webui": "../apps/webui/plugin.js",
 });
 
 /** Optional model control surfaces, separate from their capability Providers. */
 export const MODEL_TOOL_PLUGIN_CATALOG = Object.freeze({
   "interaction-tools": "../interactions/consumers/model-tools.js",
+  "evaluation-tools": "../evaluation/consumers/model-tools.js",
   "candidate-tools": "../candidates/consumers/model-tools.js",
   "read": "../filesystem/consumers/model-tools/read-entry.js",
   "filesystem-tool-guidance": "../filesystem/consumers/model-tools/guidance.js",

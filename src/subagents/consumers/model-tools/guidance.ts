@@ -22,7 +22,7 @@ export const SubagentToolGuidance = {
       order: 410,
       requiredTools: ["spawn_agent", "list_agents", "collect_agent"],
       content:
-        "Start independent child tasks together when possible. The Host waits for their results before your next model step, so synthesize the results before giving a final answer. Do not busy-poll; use list_agents or collect_agent only when recovered output is needed.",
+        "Start independent child tasks together when possible. Continue your own independent work while they run. Results arrive automatically. When blocked, use wait_agent if available, never busy-poll. Reconcile outstanding children and synthesize results before finishing. Use collect_agent to recover output.",
     });
   },
 };

@@ -76,6 +76,8 @@
     runEngine: true
     agents: true
     application: true
+    evaluation: true
+    evaluationWorkbench: true
     agentProfiles: true
     experiments: true
     candidates: true
@@ -627,7 +629,6 @@
       disabled: !!js >-
         launch.environment.WISH_WORKFLOW_ENABLED === '0' ||
         launch.environment.WISH_TASKS_ENABLED === '0' ||
-        launch.environment.WISH_PLAN_ENABLED === '0' ||
         launch.environment.WISH_SUBAGENTS_ENABLED === '0'
 
     - id: workflow-plan-controls
@@ -722,15 +723,13 @@
       name: 'cordis:task-update-tool'
       disabled: !!js >-
         launch.environment.WISH_TASKS_ENABLED === '0' ||
-        launch.environment.WISH_TASK_TOOLS_ENABLED === '0' ||
-        launch.environment.WISH_PLAN_ENABLED === '0'
+        launch.environment.WISH_TASK_TOOLS_ENABLED === '0'
 
     - id: tasks-tool-guidance
       name: 'cordis:tasks-tool-guidance'
       disabled: !!js >-
         launch.environment.WISH_TASKS_ENABLED === '0' ||
-        launch.environment.WISH_TASK_TOOLS_ENABLED === '0' ||
-        launch.environment.WISH_PLAN_ENABLED === '0'
+        launch.environment.WISH_TASK_TOOLS_ENABLED === '0'
 
     - id: tool-workflow
       name: 'cordis:workflow-tools'
@@ -751,7 +750,6 @@
         launch.environment.WISH_WORKFLOW_ENABLED === '0' ||
         launch.environment.WISH_WORKFLOW_TOOLS_ENABLED === '0' ||
         launch.environment.WISH_TASKS_ENABLED === '0' ||
-        launch.environment.WISH_PLAN_ENABLED === '0' ||
         launch.environment.WISH_SUBAGENTS_ENABLED === '0'
 
     - id: workflow-tool-guidance
@@ -985,7 +983,7 @@
 
     - id: tasks-session-feature
       name: 'cordis:tasks-session-feature'
-      disabled: !!js launch.environment.WISH_TASKS_ENABLED === '0' || launch.environment.WISH_PLAN_ENABLED === '0'
+      disabled: !!js launch.environment.WISH_TASKS_ENABLED === '0'
 
     - id: coordinator-session-feature
       name: 'cordis:coordinator-session-feature'
@@ -1025,6 +1023,10 @@
       management:
         activation: user
 
+    - id: evaluation
+      name: 'cordis:evaluation'
+      disabled: !!js launch.surface !== 'evaluation'
+
     - id: context-session-feature
       name: 'cordis:context-session-feature'
     - id: subagents-session-feature
@@ -1049,6 +1051,18 @@
             ? undefined
             : Number(launch.environment.WISH_WEBUI_PORT)
         workspaceRoot: !!js launch.environment.WISH_WEBUI_WORKSPACE_ROOT
+
+    - id: evaluation-workbench
+      name: 'cordis:evaluation-workbench'
+      experiment: exclude
+      disabled: !!js launch.surface !== 'webui' && (launch.surface !== 'cli' || launch.argv[0] === 'child')
+    - id: tool-evaluation
+      name: 'cordis:evaluation-tools'
+      experiment: exclude
+      disabled: !!js launch.surface !== 'webui' && (launch.surface !== 'cli' || launch.argv[0] === 'child')
+    - id: evaluation-webui-control
+      name: 'cordis:evaluation-webui-control'
+      disabled: !!js launch.surface !== 'webui'
 
     - id: models-webui-control
       name: 'cordis:models-webui-control'

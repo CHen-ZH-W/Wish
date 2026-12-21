@@ -58,7 +58,7 @@ interface ToolResultSnapshot extends ToolResultIdentity {
 }
 
 export interface BlobToolResultArchiveOptions {
-  readonly storage: StorageBackendResolver;
+  readonly storage: Pick<StorageBackendResolver, "backend">;
   readonly backendId: string;
   readonly legacyLocatorRoot?: string;
   readonly now?: () => Date;

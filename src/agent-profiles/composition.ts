@@ -9,16 +9,16 @@ import type { ProfileCodeFile, ProfilePlugin } from "./types.js";
 import { validateProfileResources, type ProfileResources } from "./resources.js";
 
 /** Resolve Loader expressions once; omit absent optional settings and refuse executable values. */
-export function configJson(value: unknown, parent = ""): unknown {
+export function configJson(value: unknown, parent = "", allowHeaderReferences = false): unknown {
   if (value === undefined) return null;
-  if (Array.isArray(value)) return value.map(item => configJson(item));
+  if (Array.isArray(value)) return value.map(item => configJson(item, "", allowHeaderReferences));
   if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
     const result: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value)) {
       if (child === undefined) continue;
       if ((/^(?:apiKey|api_key|password|secret|authorization)$/iu.test(key) || (parent === "headers" && /authorization|cookie|token|api[-_]?key/iu.test(key))) && typeof child === "string" && child !== "") throw new AgentProfileError("profile_literal_secret", "Use credential environment references before freezing a Profile");
-      if (parent === "headers" && child && typeof child === "object" && "fromEnv" in child && !/authorization|cookie|token|api[-_]?key/iu.test(key)) throw new AgentProfileError("profile_unresolved_header", "Non-credential headers must be literal in reproducible Profiles");
-      result[key] = configJson(child, key);
+      if (!allowHeaderReferences && parent === "headers" && child && typeof child === "object" && "fromEnv" in child && !/authorization|cookie|token|api[-_]?key/iu.test(key)) throw new AgentProfileError("profile_unresolved_header", "Non-credential headers must be literal in reproducible Profiles");
+      result[key] = configJson(child, key, allowHeaderReferences);
     }
     return result;
   }

@@ -17,7 +17,7 @@ for (const disabled of [{}, { WISH_SUBAGENT_WORKFLOW_ENABLED: "0" }, { WISH_SUBA
     assert.equal(new Set(names).size, names.length);
     assert.equal(names.includes("spawn_agent"), disabled.WISH_SUBAGENTS_ENABLED !== "0" && disabled.WISH_SUBAGENT_TOOLS_ENABLED !== "0");
     const childScheduled = !disabled.WISH_WORKFLOW_ENABLED && !disabled.WISH_SUBAGENTS_ENABLED;
-    const graphScheduled = childScheduled && !disabled.WISH_TASKS_ENABLED && !disabled.WISH_PLAN_ENABLED;
+    const graphScheduled = childScheduled && !disabled.WISH_TASKS_ENABLED;
     const workflowRead = !disabled.WISH_WORKFLOW_ENABLED && disabled.WISH_WORKFLOW_TOOLS_ENABLED !== "0";
     const workflowControls = childScheduled && disabled.WISH_WORKFLOW_TOOLS_ENABLED !== "0";
     const taskRead = !disabled.WISH_TASKS_ENABLED && disabled.WISH_TASK_TOOLS_ENABLED !== "0";
@@ -27,7 +27,7 @@ for (const disabled of [{}, { WISH_SUBAGENT_WORKFLOW_ENABLED: "0" }, { WISH_SUBA
     for (const name of ["workflow_cancel", "workflow_retry"]) assert.equal(names.includes(name), workflowControls);
     assert.equal(names.includes("workflow_start"), graphScheduled && disabled.WISH_WORKFLOW_TOOLS_ENABLED !== "0");
     assert.equal(names.includes("tasks_read"), taskRead);
-    assert.equal(names.includes("tasks_update"), taskRead && !disabled.WISH_PLAN_ENABLED);
+    assert.equal(names.includes("tasks_update"), taskRead);
     if (names.includes("spawn_agent")) assert.equal(context.get("subagentToolDispatch").activeStrategy,
       childScheduled ? "workflow" : "direct");
     for (const name of ["enter_coordinator_mode", "read_coordinator", "exit_coordinator_mode"]) {
@@ -52,7 +52,7 @@ for (const disabled of [{}, { WISH_SUBAGENT_WORKFLOW_ENABLED: "0" }, { WISH_SUBA
       const coordinated = await context.get("permissions").resolve({ subject: { agentId: "wish", sessionId: "test-session", runId: "run", userTurnId: "turn", stepId: "step-2" },
         workspace: await context.get("workspace").resolve({ root: process.cwd() }), registeredTools: names,
       });
-      assert.equal(coordinated.availableTools.includes("write"), false);
+      assert.equal(coordinated.availableTools.includes("write"), true);
       assert.equal(coordinated.delegation.availableTools.includes("write"), true);
       assert.equal(coordinated.availableTools.includes("workflow_start"), true);
       const limited = await context.get("permissions").resolve({ subject: { agentId: "wish", sessionId: "test-session", runId: "run", userTurnId: "turn", stepId: "step-3" },
@@ -138,13 +138,13 @@ for (const disabled of [{}, { WISH_SUBAGENT_WORKFLOW_ENABLED: "0" }, { WISH_SUBA
       const names = boot.surfaceContext.get("tools").registry.list().map(tool => tool.name);
       assert.equal(names.includes("spawn_agent"), true, `${entryId} must not remove child dispatch`);
       assert.equal(names.includes("workflow_read"), true, `${entryId} must not remove durable Workflow reads`);
-      assert.equal(names.includes("workflow_start"), false, `${entryId} must remove graph start admission`);
+      assert.equal(names.includes("workflow_start"), entryId === "include:plan-storage", "Only task storage is required for standalone graph admission");
       if (entryId === "include:plan-storage") {
         assert.equal(names.includes("tasks_read"), true, "Plan removal must retain Tasks reads");
-        assert.equal(names.includes("tasks_update"), false, "Plan removal must remove only the Tasks mutation adapter");
+        assert.equal(names.includes("tasks_update"), true, "Standalone graphs remain editable without Plan");
       }
       assert.notEqual(boot.surfaceContext.get("workflowScheduler"), undefined);
-      assert.equal(boot.surfaceContext.get("workflowGraphScheduler"), undefined);
+      assert.equal(!!boot.surfaceContext.get("workflowGraphScheduler"), entryId === "include:plan-storage");
       const after = boot.pluginManagement.snapshot();
       const enabled = await boot.pluginManagement.change({ requestId: randomUUID(), revision: after.revision, preference: "enabled",
         selection: { instanceId: after.inspection.instanceId, entryIds: [entryId] } });

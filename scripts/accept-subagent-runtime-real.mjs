@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer } from "node:http";
-import { copyFile, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,6 +15,17 @@ const modelsPath = join(root, "models.json");
 const configurationPath = join(root, "cordis.yml");
 let server;
 const requests = [];
+// No child may finish until two write-capable children AND the parent are making progress.
+const children = new Map();
+let parentContinued = false;
+const writeEvidence = actor => ({
+  id: "write-" + actor, name: "write",
+  arguments: JSON.stringify({ path: actor + ".txt", content: "evidence from " + actor }),
+});
+function releaseChildren() {
+  if (!parentContinued || children.size !== 2) return;
+  for (const [id, response] of children) sendText(response, "child runtime evidence " + id);
+}
 
 try {
   await mkdir(workspace, { recursive: true });
@@ -29,28 +40,37 @@ try {
       const contents = payload.messages.map((message) =>
         typeof message.content === "string" ? message.content : ""
       );
-      if (contents.some((content) => content.includes("Audit the transparent runtime bridge"))) {
-        sendText(response, "child runtime evidence");
+      const assignment = ["first", "second"].find(id => contents.some(content => content.includes("Audit the transparent runtime bridge " + id)));
+      if (assignment) {
+        if (!payload.messages.some(message => message.role === "tool")) {
+          sendToolCall(response, writeEvidence(assignment));
+          return;
+        }
+        children.set(assignment, response);
+        releaseChildren();
         return;
       }
-      if (contents.some((content) => content.includes("Subagent result received") || (content.includes("Workflow wf-") && content.includes("child runtime evidence")))) {
+      if (contents.some(content => content.includes("child runtime evidence first")) &&
+          contents.some(content => content.includes("child runtime evidence second"))) {
         sendText(response, "parent integrated child evidence");
         return;
       }
-      if (payload.messages.some((message) => message.role === "tool")) {
-        sendText(response, "child launched; awaiting structured result");
+      if (payload.messages.some(message => message.role === "tool")) {
+        if (parentContinued) { sendText(response, "awaiting remaining result"); return; }
+        if (!payload.messages.some(message => message.tool_call_id === "write-parent")) {
+          sendToolCall(response, writeEvidence("parent"));
+          return;
+        }
+        parentContinued = true;
+        sendToolCall(response, { id: "wait-1", name: "wait_agent", arguments: '{"mode":"all"}' });
+        releaseChildren();
         return;
       }
-      sendToolCall(response, {
-        id: "spawn-call-1",
-        name: "spawn_agent",
-        arguments: JSON.stringify({
-          task: "Audit the transparent runtime bridge",
-          role: "reviewer",
-          permissionProfile: "read-only",
-          availableTools: ["read", "grep"],
-        }),
-      });
+      sendToolCall(response, ...["first", "second"].map(id => ({
+        id: "spawn-call-" + id, name: "spawn_agent",
+        arguments: JSON.stringify({ task: "Audit the transparent runtime bridge " + id, role: "worker",
+          permissionProfile: "workspace-write", availableTools: ["read", "grep", "edit", "write"] }),
+      })));
     });
   });
   await new Promise((resolve, reject) => {
@@ -101,17 +121,24 @@ try {
     /parent integrated child evidence/u,
     `${summarizeRequests(requests)}\n${tmuxDiagnostic}`,
   );
-  assert.match(result.stderr, /\[tool\] spawn_agent completed/u);
+  assert.equal(children.size, 2);
+  assert.equal(parentContinued, true);
+  for (const actor of ["first", "second", "parent"]) {
+    assert.equal(await readFile(join(workspace, actor + ".txt"), "utf8"), "evidence from " + actor);
+  }
+  assert.equal(result.stderr.match(/\[tool\] spawn_agent completed/gu)?.length, 2);
+  assert.match(result.stderr, /\[tool\] wait_agent completed/u);
+  assert.ok(!JSON.stringify(requests).includes("Workflow wf-"));
   assert.equal(
     requests.some((request) => {
       const messages = JSON.stringify(request.messages);
-      return (messages.includes("Subagent result received") || messages.includes("Workflow wf-")) &&
+      return messages.includes("Subagent result received") &&
         messages.includes("child runtime evidence");
     }),
     true,
     summarizeRequests(requests),
   );
-  console.log("real Subagent completion hold and parent continuation passed");
+  console.log("real parallel child and parent writes, explicit wait and result collection passed");
 } finally {
   await execFileAsync("tmux", ["-S", socketPath, "kill-server"]).catch(() => undefined);
   await new Promise((resolve) => server?.close(() => resolve()) ?? resolve());
@@ -157,10 +184,10 @@ function summarizeRequests(values) {
   })), null, 2);
 }
 
-function sendToolCall(response, call) {
+function sendToolCall(response, ...calls) {
   response.writeHead(200, { "content-type": "text/event-stream" });
   response.end([
-    `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: call.id, function: { name: call.name, arguments: call.arguments } }] }, finish_reason: "tool_calls" }] })}\n\n`,
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: calls.map((call, index) => ({ index, id: call.id, function: { name: call.name, arguments: call.arguments } })) }, finish_reason: "tool_calls" }] })}\n\n`,
     "data: [DONE]\n\n",
   ].join(""));
 }

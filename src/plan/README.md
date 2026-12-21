@@ -3,37 +3,34 @@
 `src/plan` 管理 Session 范围的规划状态和模式边界。它是一项独立的业务能力，
 模型工具和 Workflow 通过各自的适配器使用它。
 
-## 契约
+## 草稿、规划与审核
 
-- `PlanService` 是可替换的 Cordis 服务定义。
-- `PlanRuntime` 管理 Session 模式、文档版本和持久化的人工审核。
-- `DomainPlanStateStore` 通过 Storage KV 为每个 Session 持久化一条受 CAS 保护的记录；
-  Plan 数据不编码成伪造的聊天消息。
-- Storage Provider 负责持久化 Plan 状态。独立的模式适配器插件提供 Context 和 Permissions
-  投影，因此替换这两个基础服务中的任何一个，都不会替换 Plan 状态。
-- `PlanContextProvider` 在每个 Step 投影当前模式的指令。
-- 只读分析可以直接通过助手回复交付，同时保持 Plan 模式。只有需要人工审核的实施计划
-  才需要保存 Plan 并请求审核；完成一次分析回复不要求走审核流程。
-- `createPlanPermissionPolicy` 只能收紧 Permissions。进入 Plan 模式会立即阻止旧的写入/bash
-  调用；退出模式后，更宽的工具权限在下一个 Step 恢复。
-- 模型工具由 `src/plan/consumers/model-tools` 中的 Consumer 提供：
-  `enter_plan_mode`、`read_plan`、`update_plan` 和 `exit_plan_mode`。
+`PlanRuntime` 通过 Storage KV 保存 Session 状态，用 CAS 检查并发更新。
+文档、只读模式和人工审核可以分别使用。Plan 不会启动 Workflow。
 
-`exit_plan_mode` 请求审核已保存文档的确切版本，**不会**批准计划或退出模式。
-请求会持久化 `reviewId`、文档版本和 digest，然后立即返回。模型应结束回复并等待人工反馈。
-之后的普通人类消息会使待审核请求失效，并继续规划。用户也可以选择 `keep-planning` 或 `cancel`，
-两者都会保留 Plan 模式；再次提交前必须修改文档。只有匹配当前审核请求的人工 `approve` 决策
-才会退出 Plan，更宽的工具权限在下一个 Step 生效。
+- `update_plan` 在普通模式和规划模式都能保存完整 Markdown。保存只更新内容版本，不切换模式或请求审核。
+  `read_plan` 读取最新状态、文档版本和 digest。
+- `enter_plan_mode` 进入只读规划。切换模式保留文档与已有批准记录，编辑后原批准不再生效。只读分析可以直接回复用户。
+  `exit_plan_mode({})` 退出普通规划并保留草稿，未写文档时也能退出。
+  没有待处理审核时，用户单独发送「开始做吧」等明确指令也可以直接退出。
+- 只有明确需要人工审核时才调用 `request_plan_review`。传入已保存的版本号即可，若附带正文会额外比对内容。提交后进入规划模式并返回待审请求。
+  人工决定绑定 reviewId、版本和 digest。修改正文或附件会使原请求失效。
+  模型不能批准计划，也不能用退出工具绕过已提交的审核。
+- CLI `/review` 和 WebUI 的会话卡片共用 Session Feature。用户可以批准、提出修改意见，或取消审核并退出。
+  单独批准只冻结该版本。「批准并执行」还会向原会话发送带有版本和审核标识的执行请求。
 
-CLI `/review` 展示文档、产物引用和绑定确切令牌的操作。WebUI 通过通用 Session Feature 适配器
-使用同一个仅供 Host 调用的 `decide` 端口。模型工具不能提交人工决策。兼容的 Host `approve`
-方法只接受尚未提交审核的文档，不能绕过已有审核请求。
+## 权限与集成
 
-Plan 保存不透明的版本化产物引用；TaskGraph 定义和执行状态由对应模块管理。
-Task Consumer 将不可变的任务图版本附加到文档，修改附件会创建新的文档版本。
-批准计划不会启动执行。独立的 Workflow 准入流程会在执行前校验批准记录和任务图引用。
-`registerModeControl` 允许可选 Consumer 提供范围受限的规划控制操作，
-其具体实现无需加入 Plan 或 Core。
+`PlanContextProvider` 在每个 Step 投影模式指令。`createPlanPermissionPolicy` 只收紧已有权限。
+进入规划后立即拦截旧 Step 的写调用，退出后在下一 Step 恢复原权限。
+只改草稿不会使同一步的权限快照失效。旧记录缺少模式版本时使用状态版本。
+
+规划时允许在原生沙箱中明确声明只读、无网络、无外部副作用且无破坏性的 Bash 调查。
+直接委派必须指定 `permissionProfile: "read-only"`，可以观察、等待和停止子 Agent。
+写入、通过 Workflow 派发以及启动任务图仍被禁止。可选模块通过 `registerModeControl` 注册受限操作。
+
+任务图可以独立保存。附加到计划的图使用精确版本和 digest，修改附件产生新文档版本。
+执行已绑定的图还需核对批准记录和引用。详见 [Tasks](../tasks/README.md) 与 [Workflow](../workflow/README.md)。
 
 ## 配置与验证
 

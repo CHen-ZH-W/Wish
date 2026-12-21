@@ -44,14 +44,23 @@ Tools Registry generation 改变；旧 Step 不会静默切到新 Provider。
 内置 Provider 只接受 HTTP/HTTPS，不发送 Cookie 或环境凭证，固定 DNS 解析出的公开
 地址，同源跳转逐跳重新解析，并拒绝私网、混合公私网解析、压缩响应和非文本内容。
 
+独立评测容器在完整权限下使用 `web-fetch-task-container`。它额外允许回环地址
+`localhost`、`127.0.0.1`、`[::1]` 和评测端从本题 Compose 提取的服务名。
+服务名必须解析到私有地址。Host 和权限收紧的子 Agent 仅允许访问公网目标。
+
+题目容器启用 Node 环境代理时，公网域名交给 HTTP 或 HTTPS CONNECT 代理解析，
+代理负责只连接已校验的公网地址。Wish 逐跳校验同源限制和 IP 字面量，
+对 `NO_PROXY` 直连仍在本地解析并固定已验证的地址。该行为仅在评测容器入口生效，
+不会改变普通 Host 的 DNS 校验或扩大子 Agent 权限。
+
 ## 网页搜索
 
 在「设置 → 网页搜索」填写 DeepSeek 搜索 API 密钥并启用。
 它使用独立 Search API，不要求主 Agent 使用 DeepSeek 模型，也不调用额外的聊天模型。
 请求只发送 query、结果数和 `need_content: false`，结果适配为统一的来源列表。
 
-`web-search` 是稳定的搜索插件身份，具体服务商由 `web-search.provider` 配置选择；
-目前只支持 `deepseek`，设置页显示实际使用的 DeepSeek Search API。
+`web-search` 是稳定的搜索插件身份。「服务提供方」下拉框读取已注册的选项，并将选择保存到 `web-search.provider`。
+当前可选 DeepSeek Search API（`deepseek`），搜索停用时也可以选择。
 `providers/search.ts` 负责插件生命周期和服务商装配，`providers/deepseek-search.ts` 负责 DeepSeek 请求协议。
 
 `web-search-settings` 拥有配置命名空间，`web-search` 提供网络能力，

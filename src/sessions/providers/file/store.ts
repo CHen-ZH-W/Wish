@@ -10,6 +10,7 @@ import {
   unlink,
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { readCommittedLines, type FileOffset } from "../../../storage/providers/file/committed-lines.js";
 import {
   allocateCheckpointRecord,
   allocateMessageRecords,
@@ -27,6 +28,7 @@ import {
   normalizeReadSessionHistoryInput,
   normalizeUpdateSessionMetadataInput,
   snapshotHistory,
+  snapshotHistoryRecord,
   snapshotHistoryRecords,
   snapshotSession,
   updateSessionMetadataSnapshot,
@@ -70,6 +72,12 @@ interface StoredHistoryTransaction {
   readonly historyRevision: string;
   readonly committedAt: string;
   readonly records: readonly SessionHistoryRecord[];
+}
+
+export interface CommittedHistoryCursor {
+  offset?: FileOffset;
+  revision?: string;
+  sequence?: number;
 }
 
 interface LoadedHistory {
@@ -362,6 +370,14 @@ export class FileSessionStore implements SessionStore {
     });
   }
 
+  /** A different process owns this live transcript. Never repair its revision or an in-flight append. */
+  async readCommittedHistory(sessionId: string, cursor?: CommittedHistoryCursor): Promise<readonly SessionHistoryRecord[]> {
+    const directory = this.sessionDirectory(sessionId);
+    const document = await this.readSessionDocument(directory, sessionId);
+    if (document.session.sessionId !== sessionId) throw new SessionCorruptionError(sessionId, "Session identity mismatch");
+    return (await this.readHistoryFile(directory, document, sessionId, cursor ?? true)).records;
+  }
+
   async appendMessages(
     input: AppendSessionMessagesInput,
   ): Promise<AppendSessionMessagesResult> {
@@ -528,11 +544,15 @@ export class FileSessionStore implements SessionStore {
     directory: string,
     document: StoredSessionDocument,
     sessionId: string,
+    passive: boolean | CommittedHistoryCursor = false,
   ): Promise<LoadedHistory> {
     const path = join(directory, HISTORY_FILE);
+    const cursor = typeof passive === "object" ? passive : undefined;
+    let tail: Awaited<ReturnType<typeof readCommittedLines>> | undefined;
     let text: string;
     try {
-      text = await readFile(path, "utf8");
+      if (cursor) tail = await readCommittedLines(path, cursor.offset);
+      text = tail?.text ?? await readFile(path, "utf8");
     } catch (error: unknown) {
       throw new SessionCorruptionError(
         sessionId,
@@ -540,8 +560,11 @@ export class FileSessionStore implements SessionStore {
         { cause: error },
       );
     }
+    if (passive && !tail) text = text.slice(0, text.lastIndexOf("\n") + 1);
+    // A passive reader never repairs a prefix. Final reads validate the entire history.
+    const committed: SessionHistoryRecord[] = [];
     let records: readonly SessionHistoryRecord[] = Object.freeze([]);
-    let historyRevision = document.historyBaseRevision;
+    let historyRevision = (tail?.start ? cursor?.revision : undefined) ?? document.historyBaseRevision;
     let updatedAt = document.session.createdAt;
     let truncatedTailRemoved = false;
     const lines = text.split("\n");
@@ -595,12 +618,9 @@ export class FileSessionStore implements SessionStore {
           `Session history revision did not advance at line ${index + 1}`,
         );
       }
-      let next: readonly SessionHistoryRecord[];
       try {
-        next = snapshotHistoryRecords(
-          [...records, ...transaction.records],
-          sessionId,
-        );
+        if (passive) committed.push(...transaction.records);
+        else records = snapshotHistoryRecords([...records, ...transaction.records], sessionId);
         validateCommittedTransaction(transaction.records, sessionId);
       } catch (error: unknown) {
         if (error instanceof SessionCorruptionError) throw error;
@@ -610,7 +630,6 @@ export class FileSessionStore implements SessionStore {
           { cause: error },
         );
       }
-      records = next;
       historyRevision = transaction.historyRevision;
       updatedAt = transaction.committedAt;
     }
@@ -622,6 +641,19 @@ export class FileSessionStore implements SessionStore {
         path,
         message: "Restored the missing newline after a complete final transaction",
       });
+    }
+    if (cursor && tail?.start) {
+      let sequence = cursor.sequence ?? 0;
+      records = Object.freeze(committed.map(record => {
+        const item = snapshotHistoryRecord(record, sessionId);
+        if (item.sequence !== ++sequence) throw new SessionCorruptionError(sessionId, "Session history sequence is discontinuous");
+        return item;
+      }));
+    } else if (passive) records = snapshotHistoryRecords(committed, sessionId);
+    if (cursor && tail) {
+      cursor.offset = tail.offset;
+      cursor.revision = historyRevision;
+      cursor.sequence = (tail.start ? cursor.sequence ?? 0 : 0) + records.length;
     }
     return Object.freeze({ records, historyRevision, updatedAt });
   }

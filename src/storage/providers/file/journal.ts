@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { decodeCanonicalBase64 } from "../../base64.js";
+import { readCommittedLines, type FileOffset } from "./committed-lines.js";
 
 import {
   StorageClosedError,
@@ -52,6 +53,13 @@ interface LoadedJournal {
   readonly transactions: readonly RetainedTransaction[];
   readonly revision: string;
   readonly lastCursor: number;
+}
+
+export interface FileJournalCursor {
+  offset?: FileOffset;
+  revision?: string;
+  lastCursor?: number;
+  restarted?: boolean;
 }
 
 // A checkpoint can omit entries without renumbering the surviving transactions.
@@ -109,8 +117,18 @@ export class FileJournalStorageBackend implements JournalStorageBackend {
   }
 
   open(request: OpenJournalRequest): Journal {
+    return this.forNamespace(request?.namespace);
+  }
+
+  /** Passive, single-consumer view for live observers. Each exhausted read
+   * advances its own position, without changing ordinary reads or recovering tails. */
+  readCommitted(namespace: string, cursor: FileJournalCursor): AsyncIterable<JournalEntry> {
+    return this.forNamespace(namespace).read({}, cursor);
+  }
+
+  private forNamespace(value: string): FileJournal {
     this.assertOpen();
-    const namespace = requireIdentity(request?.namespace, "Journal namespace");
+    const namespace = requireIdentity(value, "Journal namespace");
     let journal = this.journals.get(namespace);
     if (journal === undefined || !journal.open) {
       journal = new FileJournal({
@@ -231,7 +249,7 @@ class FileJournal implements Journal {
     });
   }
 
-  async *read(options: JournalReadOptions = {}): AsyncIterable<JournalEntry> {
+  async *read(options: JournalReadOptions = {}, position?: FileJournalCursor): AsyncIterable<JournalEntry> {
     this.assertOpen();
     let finish!: () => void;
     const activity = new Promise<void>((resolve) => {
@@ -240,7 +258,9 @@ class FileJournal implements Journal {
     this.active.add(activity);
     try {
       const afterCursor = normalizeAfterCursor(options.afterCursor);
-      const loaded = await this.load(options.signal);
+      const tail = position && await this.readTail(position, options.signal);
+      if (position && !tail) return;
+      const loaded = tail?.loaded ?? await this.load(options.signal);
       for (const transaction of loaded.transactions) {
         for (let index = 0; index < transaction.entriesBase64.length; index += 1) {
           throwIfAborted(options.signal);
@@ -256,6 +276,12 @@ class FileJournal implements Journal {
             ),
           });
         }
+      }
+      if (position && tail) {
+        position.offset = tail.offset;
+        position.revision = loaded.revision;
+        position.lastCursor = loaded.lastCursor;
+        position.restarted = tail.start === 0;
       }
     } finally {
       this.active.delete(activity);
@@ -383,13 +409,27 @@ class FileJournal implements Journal {
       }
       bytes = bytes.subarray(0, completeLength);
     }
-    const text = bytes.toString("utf8");
+    return this.decode(bytes.toString("utf8"), signal);
+  }
+
+  private async readTail(cursor: FileJournalCursor, signal?: AbortSignal) {
+    throwIfAborted(signal);
+    try {
+      const { text, start, offset } = await readCommittedLines(this.path, cursor.offset);
+      return { start, offset, loaded: this.decode(text, signal, start ? cursor : undefined) };
+    } catch (error) {
+      if (isNodeError(error, "ENOENT")) return;
+      throw error;
+    }
+  }
+
+  private decode(text: string, signal?: AbortSignal, previous?: FileJournalCursor): LoadedJournal {
     const lines = text.length === 0
       ? []
       : text.slice(0, -1).split("\n");
     const transactions: RetainedTransaction[] = [];
-    let revision = EMPTY_REVISION;
-    let lastCursor = 0;
+    let revision = previous?.revision ?? EMPTY_REVISION;
+    let lastCursor = previous?.lastCursor ?? 0;
     const idempotency = new Set<string>();
     for (const [lineIndex, line] of lines.entries()) {
       throwIfAborted(signal);
@@ -403,7 +443,7 @@ class FileJournal implements Journal {
           { cause: error },
         );
       }
-      if (lineIndex === 0 && (parsed as { type?: string })?.type === "wish_storage_journal_checkpoint") {
+      if (!previous && lineIndex === 0 && (parsed as { type?: string })?.type === "wish_storage_journal_checkpoint") {
         const checkpoint = validateCheckpoint(parsed, this.options);
         transactions.push(...checkpoint.transactions);
         revision = checkpoint.revision;

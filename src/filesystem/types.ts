@@ -11,7 +11,9 @@ export interface FilesystemPolicy {
   readonly schemaVersion: 1;
   readonly version: string;
   readonly scope: "host-read-profile-write";
-  readonly symbolicLinks: "deny";
+  readonly symbolicLinks: "deny" | "resolve";
+  /** Present only in a full-access, isolated task container. */
+  readonly taskWorkspace?: string;
   readonly maxFileBytes: number;
   readonly protectedDirectoryNames: readonly string[];
   readonly protectedFileNames: readonly string[];

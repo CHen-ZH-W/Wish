@@ -140,7 +140,7 @@ test("Coordinator Context preserves transparent tmux/Subagent ownership", async 
   await coordinator.close();
 });
 
-test("Coordinator allows Subagent controls but hard-blocks direct work and mode overlap", async () => {
+test("Coordinator keeps parent work and delegation available", async () => {
   const root = new Context();
   const coordinator = new CoordinatorRuntime({
     store: new MemoryCoordinatorStateStore(),
@@ -259,8 +259,8 @@ test("Coordinator allows Subagent controls but hard-blocks direct work and mode 
     const activeStep = await permissionsFor("active-step");
     assert.equal(activeStep.availableTools.includes("spawn_agent"), true);
     assert.equal(activeStep.availableTools.includes("list_agents"), true);
-    assert.equal(activeStep.availableTools.includes("write"), false);
-    assert.equal(activeStep.availableTools.includes("enter_plan_mode"), false);
+    assert.equal(activeStep.availableTools.includes("write"), true);
+    assert.equal(activeStep.availableTools.includes("enter_plan_mode"), true);
 
     const delegated = await call(
       "spawn_agent", {}, step1, snapshot1, "spawn-1", "step-1",
@@ -270,14 +270,12 @@ test("Coordinator allows Subagent controls but hard-blocks direct work and mode 
     const write = await call(
       "write", {}, step1, snapshot1, "write-1", "step-1",
     );
-    assert.equal(write.ok, false);
-    assert.equal(write.error.code, "permission_denied");
+    assert.equal(write.ok, true);
 
     const overlappingMode = await call(
       "enter_plan_mode", {}, step1, snapshot1, "plan-1", "step-1",
     );
-    assert.equal(overlappingMode.ok, false);
-    assert.match(overlappingMode.error.message, /Coordinator mode/u);
+    assert.equal(overlappingMode.ok, true);
 
     const exited = await call(
       "exit_coordinator_mode",
@@ -293,7 +291,7 @@ test("Coordinator allows Subagent controls but hard-blocks direct work and mode 
     const sameStepWrite = await call(
       "write", {}, step1, snapshot1, "write-2", "step-1",
     );
-    assert.equal(sameStepWrite.ok, false);
+    assert.equal(sameStepWrite.ok, true);
 
     const step2 = await permissionsFor("step-2");
     const snapshot2 = registry.captureSnapshot({

@@ -3,28 +3,27 @@
 `src/workflow` 管理持久化的执行 Run、Step、Attempt、预算、失败摘要、恢复决策和两个调度器。
 Coordinator 继续负责模式与策略；Subagents 管理子 Agent 身份、进程状态、tmux 目标和保留的输出。
 Core Runtime 继续负责通用的对话 Run/Turn/Step 执行。
-`workflow-subagent-tools` 由插件管理启停，默认启用。它加载后，普通 `spawn_agent`
-通过此调度器派发；停用后，新调用直接使用 Subagents。该适配器依赖基础子 Agent 工具与
-Workflow Scheduler，不需要额外环境变量或模式切换。显式批准的任务图仍通过 `workflow_start` 启动。
+`spawn_agent` 默认直接使用 Subagents。启用 `workflow-subagent-tools` 允许显式选择
+`dispatch: "workflow"`，用于需要排队和持久化 Attempt 的委派。多任务依赖图通过 `workflow_start` 启动。
 
 ## 执行与状态
 
 `WorkflowRuntime` 在一次 Storage CAS 中提交完整 Run 快照和只追加的审计事件前缀。
 Run 创建和子 Agent 派发使用稳定的幂等键。已经完成的 Attempt 不会被旧 Attempt 的迟到结果覆盖。
-Plan 适配器只接纳确切的已批准任务图。
 
-`TaskGraphScheduler` 校验已批准任务图的引用、冻结定义，再提交给 `ChildWorkflowScheduler`，
+`TaskGraphScheduler` 可通过 `graphVersion` 和 `graphDigest` 启动精确的独立图，无需 Plan。
+无参调用校验人工批准的计划和附件。已绑定的图和缺少独立标记的历史图仍需匹配批准记录。
+规划模式期间不得启动图。通过检查后冻结定义，再提交给 `ChildWorkflowScheduler`，
 并将 Attempt 结果投影到 Tasks。子调度器独立通过 Subagents 端口派发就绪的 Step，
 绑定 Attempt 与子 Agent ID，观察结构化结果，并通过 Core 的通用 RunContinuation 端口交付结果。
 终端输出不会被解析为权威完成结果；子 Agent 输出仍按不可信任务数据处理。
 
-调度并发数默认为 4。共享工作区中具有写能力的任务会排斥其他已调度任务；只读任务可以并行。
+显式 Workflow 的调度并发数默认为 4。共享工作区中具有写能力的任务会排斥其他已调度任务；只读任务可以并行。
 这些是调度器准入约束，不是针对用户或独立 Host 调用方的文件系统锁。
 Subagents 自身的全局和每个父级限制继续生效。
 子 Agent 的工具列表、权限配置和能力上限只能收紧 Host 派生的委派范围。
-Permissions 分别捕获直接执行和委派的权限范围：Coordinator 限制自身直接操作，
-同时保留 Host 上限内的委派能力。其他策略默认将直接操作限制传递给委派，
-除非它们显式提供更窄且受 Host 上限约束的委派投影。只读 Host 不能委派写权限。
+Permissions 分别捕获直接执行和委派的权限范围。Coordinator 提供分工建议，不改变任一范围。
+只读 Host 不能委派写权限。其他策略只能在 Host 上限内进一步缩小权限。
 派发时重新检查当前 Agent 配置、Workspace 和 Permissions，配置变更可能阻止派发。
 
 Attempt 次数、边调用次数和熔断失败次数没有默认上限，显式提供的兼容预算设置仍受支持。
@@ -98,11 +97,11 @@ continuation Owner 本身是稳定组件，不能进行代码重载；进程重�
 
 模型 Consumer 独立管理：`workflow_read` 只依赖持久化 Workflow 状态；
 `workflow_retry` 和 `workflow_cancel` 还依赖子调度器；
-`workflow_start` 随 Plan/Tasks 任务图适配器单独注册。
+`workflow_start` 随 Tasks 任务图适配器单独注册。
 稳定的 Subagent 工具 Consumer 可以使用此调度策略创建只有一个 Step 的子 Workflow；
 Workflow 适配器不会注册第二套工具。
-移除适配器会把 `spawn_agent` 切回直接使用 Subagents，无需替换六个工具；
-list/capture/send/stop/collect 始终由 Subagents 提供。
+移除适配器后普通派发保持可用，显式 Workflow 派发报告不可用。
+list/capture/send/stop/wait/collect 始终由 Subagents 提供。
 排队会返回持久化 Workflow ID，不能仅因任务正在排队就重复提交子 Agent。
 CLI `/review` 展示执行账本和绑定确切 Attempt 的核对操作。
 Workflow Run 在执行期间保持持久化，可以在没有 WebUI 视图的情况下后台运行。
@@ -120,8 +119,8 @@ Session 清理 Entry 依赖持久化 Workflow 状态，需要取消时才解析�
 `WISH_WORKFLOW_ENABLED=0` 停用领域能力；`WISH_WORKFLOW_TOOLS_ENABLED=0` 只隐藏 Workflow 模型控制工具。
 已有 Subagent 工具仍由 `WISH_SUBAGENT_TOOLS_ENABLED` 控制。
 `WISH_WORKFLOW_MAX_CONCURRENT` 配置 1–256 个调度并发槽位。
-子调度器依赖 Workflow 和 Subagents；只有任务图适配器和 `workflow_start` 需要 Plan 与 Tasks。
-停用任意一个仍会保留单 Step 的 `spawn_agent` 和其余 Workflow 控制操作。
+子调度器依赖 Workflow 和 Subagents。任务图适配器和 `workflow_start` 还需要 Tasks。
+Plan 是可选依赖，停用后仍可执行独立任务图。
 子 CLI 禁用 Tasks/Workflow 和递归 Subagents，并使用隔离的数据与 Storage 目录。
 
 Storage 数据域 `workflow/runs` 使用单个原子的全局 KV 快照。

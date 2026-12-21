@@ -16,7 +16,7 @@ export class WorkflowContinuations {
     if (this.fenced) throw Error("Workflow continuation admission is closed");
     const key = JSON.stringify([runId, recipientId]);
     if (this.waiting.has(key)) return;
-    const hold = continuation.deferUserTurnCompletion(`waiting for Workflow ${runId}`);
+    const hold = continuation.deferUserTurnCompletion(`waiting for Workflow ${runId}`, { background: true });
     if (!hold) return;
     let done = false;
     const release = () => {

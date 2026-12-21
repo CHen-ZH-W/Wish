@@ -88,12 +88,11 @@ Core 不认识插件名称、Cordis、HMR 或 Registry。
   通用 `RunContinuation` Port 等待外部结果，再以 `inputSource=continuation` 恢复父 Run；
   该输入可进入模型上下文和持久证据，但不是人工 follow-up，展示层不得把它标成用户请求。
   hold 不修改 Step 或 UserTurn 层级，也不拥有外部任务生命周期。
-- 依赖子 Agent 结果的委派使用 `deferUserTurnCompletion()`：当前 Step 提交后，Runtime 在下一
-  Step 前等待该 UserTurn 的所有结果 hold 释放；结果通过 `withinUserTurn` 进入 next-step inbox，
-  以 `inputSource=continuation` 持久化，不新开 UserTurn。普通 completion hold 仍只阻止 Run 结束。
-  显式 steer 会唤醒结果等待并进入下一 Step，让用户在子任务运行期间提问或调整方向；回答后仍保留原 hold，
-  不会提前结束 UserTurn。仅到达部分内部结果时仍沿用等待语义，不为每次唤醒创建空 Step。
-  取消 Run 会唤醒等待，按原取消原因结束。结果等待不改变子 Agent 的资源所有权。
+- `deferUserTurnCompletion()` 默认在下一 Step 前等待结果。`{ background: true }` 只延后 UserTurn 的最终完成，
+  允许模型在普通工具调用后继续工作。子 Agent 和 Workflow 通过后台等待交付结果。
+  结果以 `withinUserTurn` 进入 next-step inbox，按 `inputSource=continuation` 持久化。
+  只要有可用的后台结果就能继续处理，无需等所有任务一起完成。
+  显式 steer 唤醒等待，工具也可通过 `onSteering` 释放主动等待。取消 Run 时保留原取消原因。
   Host 内部结果每条最多注入 16 KiB；超过时模型收到截断提示，可用领域工具读取完整结果。
   预留的内部 next-step 结果不受普通 steering 队列计数和总字节限制，以免多个结果阻塞释放。
 - `reserveCapacity` 只绕过 follow-up 条目数限制，不绕过字节限制。

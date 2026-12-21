@@ -6,7 +6,7 @@ import type { PermissionProfile, PermissionSnapshot } from
   "../permissions/types.js";
 import type { WorkspaceSnapshot } from "../workspace/types.js";
 
-export type ShellBackendKind = "unavailable" | "linux-native";
+export type ShellBackendKind = "unavailable" | "linux-native" | "task-container";
 
 export interface ShellResourceLimits {
   readonly maxProcesses: number;
@@ -21,13 +21,13 @@ export interface ShellPolicy {
   readonly schemaVersion: 1;
   readonly version: string;
   readonly backend: ShellBackendKind;
-  readonly filesystem: "none" | "path-scoped";
-  readonly network: "none" | "per-call";
+  readonly filesystem: "none" | "path-scoped" | "container";
+  readonly network: "none" | "per-call" | "container";
   /** Environment isolation declared by the Provider; Native profiles use a clean environment. */
   readonly environment: "clean" | "inherit" | "profile-scoped";
   /** Profiles that may automatically dispatch process calls on this backend. */
   readonly automaticPermissionProfiles: readonly PermissionProfile[];
-  readonly resourceLimits: ShellResourceLimits;
+  readonly resourceLimits: Partial<ShellResourceLimits>;
   readonly filesystemPolicyVersion: string;
 }
 
@@ -59,7 +59,8 @@ export interface PreflightShellCommandRequest {
 export interface ShellCommandPreflight {
   readonly command: string;
   readonly cwd: string;
-  readonly timeoutSeconds: number;
+  /** Absent for container commands without an explicit timeout. */
+  readonly timeoutSeconds?: number;
   readonly readPaths: readonly string[];
   readonly writePaths: readonly string[];
   readonly networkEnabled: boolean;
@@ -67,14 +68,7 @@ export interface ShellCommandPreflight {
 }
 
 /** Complete immutable command facts fixed before a child process is started. */
-export interface ShellCommandSpec {
-  readonly command: string;
-  readonly cwd: string;
-  readonly timeoutSeconds: number;
-  readonly readPaths: readonly string[];
-  readonly writePaths: readonly string[];
-  readonly networkEnabled: boolean;
-  readonly policyVersion: string;
+export interface ShellCommandSpec extends ShellCommandPreflight {
   readonly context: ShellExecutionContext;
   readonly grant: CapabilityAuthorizationGrant;
 }

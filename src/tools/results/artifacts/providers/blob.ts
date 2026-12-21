@@ -146,7 +146,7 @@ function encodeLocator(reference: BlobReference): string {
   return LOCATOR_PREFIX + Buffer.from(JSON.stringify(reference)).toString("base64url");
 }
 
-function decodeLocator(artifact: ToolResultArtifact): BlobReference {
+export function decodeLocator(artifact: ToolResultArtifact): BlobReference {
   if (
     artifact === null || typeof artifact !== "object" ||
     artifact.kind !== "blob" || typeof artifact.locator !== "string" ||

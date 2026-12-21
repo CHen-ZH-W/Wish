@@ -76,6 +76,8 @@ export interface WebFetchPolicy {
   readonly providerId: string;
   readonly protocols: readonly ["http:", "https:"];
   readonly redirects: "same-origin";
+  /** Only an isolated trial may expose loopback and named task peers. */
+  readonly taskServices?: readonly string[];
   readonly maxRedirects: number;
   readonly maxUrlLength: number;
   readonly maxResponseBytes: number;
@@ -92,7 +94,7 @@ export interface WebFetchAddress {
   readonly family: 4 | 6;
 }
 
-/** Immutable public-network facts fixed before Tool approval starts. */
+/** Immutable network facts fixed before Tool approval starts. */
 export interface WebFetchSpec {
   readonly schemaVersion: 1;
   readonly providerId: string;
@@ -101,6 +103,9 @@ export interface WebFetchSpec {
   readonly origin: string;
   readonly hostname: string;
   readonly port: number;
+  /** The evaluator proxy resolves the public name. A NO_PROXY connection
+   * must still validate the target locally before opening a socket. */
+  readonly proxyDns?: true;
   readonly addresses: readonly WebFetchAddress[];
 }
 

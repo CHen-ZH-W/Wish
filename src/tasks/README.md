@@ -11,16 +11,17 @@
 - 每张任务图最多包含 100 个任务，任务 ID 必须唯一，依赖必须存在，且不能形成环。
   每个任务都声明角色和只读意图。超时是可选项；显式提供时校验范围为 1 毫秒至 24 小时。
   任务没有默认截止时间。
-- `freeze` 检查确切的版本、digest 和批准引用。冻结后的定义不可重写。
+- `freeze` 核对版本、digest 和图的来源。独立图带有 `standalone: true`，绑定图还需批准引用。
+  旧图没有独立标记时沿用审核要求。冻结后定义不可改写。
   运行时状态转换会拒绝尚未满足依赖的任务和过期 Attempt。
-  冻结的任务图携带已批准 Plan 的确切 digest。
 - Workflow 拥有权威 Attempt 账本，其调度器将 Attempt 结果幂等投影到 Tasks；
   两次写入之间发生崩溃时，从 Workflow 恢复投影。尚未派发的依赖阻塞和取消使用
   带控制身份的 `projectPending`，不会伪造 Attempt。新任务图版本不会清除旧结果。
-- `tasks_read` 是 Tasks 状态的独立 Consumer，在没有 Plan 时仍然可用。
-  `tasks_update` 是独立的 Plan 适配器，只在 Plan 模式激活时替换草稿、使待审核请求失效，
-  并把确切的任务图附加到已保存 Plan。它不能指定执行状态。
-  跨模块写入不构成单个事务：中断后尚未附加到 Plan 的草稿不能通过已批准任务图的准入检查。
+- `tasks_read` 和 `tasks_update` 可以脱离 Plan 使用。保存任务图不触发执行。
+  只有处于规划模式且已保存文档时才默认附加到当前 Plan，可显式设置 `attachToPlan`。
+  更新附件会修改文档版本并使原审核失效。跨模块写入中断时，未附加成功的绑定图不能以独立图启动。
+- `workflow_start({graphVersion, graphDigest})` 指定独立图。`workflow_start({})` 读取已经批准的绑定图。
+  两种启动都需要先退出规划模式。
 - Session Feature 在批准前展示 Plan 所附加的确切任务图，包括执行约束。
 
 ## 配置与验证
@@ -30,6 +31,6 @@
 版本数量没有固定上限。CLI 和 WebUI 不能同时写入同一个数据目录。
 
 `WISH_TASKS_ENABLED=0` 停用领域能力；`WISH_TASK_TOOLS_ENABLED=0` 只隐藏模型控制工具。
-停用 Plan 会移除 `tasks_update`，但保留 `tasks_read`。
+停用 Plan 后仍可读写独立任务图。
 Storage Provider 接受 `backendId`，默认配置使用 file 后端。
 运行 `npm run test:tasks` 和 `npm run test:workflow`，验证状态与投影行为。

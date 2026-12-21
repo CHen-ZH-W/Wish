@@ -16,8 +16,12 @@ export function Shell({ slots, connection }: { slots: UiSlots; connection: Reada
   const [collapsed, collapse] = useState(false), [drawerOpen, showDrawer] = useState(false);
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 720px)").matches);
   const [sidebarWidth, setSidebarWidth] = useState(LEFT_SIDEBAR_DEFAULT_WIDTH);
-  const sidebarOpen = narrow ? drawerOpen : !collapsed, overlay = narrow && sidebarOpen;
+  const panels = contributions.panels.filter(panel => panel.area === area);
+  const panel = panels.find(item => item.id === selected) ?? panels.find(item => item.defaultForArea?.()) ?? panels.find(item => item.navigation === undefined) ?? panels[0];
+  const hasSidebar = panel?.Sidebar !== null;
+  const sidebarOpen = hasSidebar && (narrow ? drawerOpen : !collapsed), overlay = narrow && sidebarOpen;
   const navigation = useRef<HTMLElement>(null), expandButton = useRef<HTMLButtonElement>(null);
+  const workspace = useRef<HTMLElement>(null);
   const opening = useRef(false), wasOpen = useRef(sidebarOpen);
   const workspaceLanding = useRef<string | null>(null);
   useEffect(() => {
@@ -28,13 +32,15 @@ export function Shell({ slots, connection }: { slots: UiSlots; connection: Reada
   }, []);
   useEffect(() => {
     if (sidebarOpen && opening.current) { navigation.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus({ preventScroll: true }); opening.current = false; }
-    if (!sidebarOpen && wasOpen.current && (navigation.current?.contains(document.activeElement) || document.activeElement === document.body)) expandButton.current?.focus();
+    if (!sidebarOpen && wasOpen.current && (navigation.current?.contains(document.activeElement) || document.activeElement === document.body)) {
+      (expandButton.current ?? workspace.current)?.focus({ preventScroll: true });
+    }
     wasOpen.current = sidebarOpen;
   }, [sidebarOpen]);
   function closeSidebar() { if (narrow) showDrawer(false); else collapse(true); }
   function openSidebar() { opening.current = true; if (narrow) showDrawer(true); else collapse(false); }
-  const panels = contributions.panels.filter(panel => panel.area === area);
-  const railPanels = contributions.panels.filter(panel => panel.navigation === "rail");
+  const railPanels = contributions.panels.filter(panel => panel.navigation === "rail")
+    .sort((a, b) => Number(a.railPosition === "end") - Number(b.railPosition === "end"));
   useEffect(() => slots.onOpenPanel(id => {
     const target = slots.getSnapshot().panels.find(item => item.id === id);
     if (target) {
@@ -42,7 +48,6 @@ export function Shell({ slots, connection }: { slots: UiSlots; connection: Reada
       target.onOpen?.(); setArea(target.area); select(id); showDrawer(false);
     }
   }), [slots]);
-  const panel = panels.find(item => item.id === selected) ?? panels.find(item => item.defaultForArea?.()) ?? panels.find(item => item.navigation === undefined) ?? panels[0];
   const globalPanel = panel?.navigation === "rail";
   useEffect(() => { if (selected && !panels.some(item => item.id === selected)) { panel?.onOpen?.(); select(null); } }, [contributions, area, selected, panel]);
   function openArea(next: "workspace" | "settings") {
@@ -59,7 +64,10 @@ export function Shell({ slots, connection }: { slots: UiSlots; connection: Reada
     <a className="skip-link" href="#workspace-main">{t("跳到工作区", "Skip to workspace")}</a>
     <nav className="utility-rail" aria-label={t("主要导航", "Main navigation")}>
       <div className="brand-control">
-        {sidebarOpen ? <span className="wordmark" aria-label="Wish">W</span> : <button ref={expandButton} className="brand-toggle" aria-label={t("展开侧栏", "Open sidebar")} title={t("展开侧栏", "Open sidebar")} aria-expanded={false} aria-controls="wish-sidebar" aria-describedby="host-connection-status" onClick={openSidebar}><span className="wordmark" aria-hidden="true">W</span><span className="brand-expand-icon"><Icon name="panel-open" /></span></button>}
+        {hasSidebar && !sidebarOpen ? <button ref={expandButton} className="brand-toggle" aria-label={t("展开侧栏", "Open sidebar")} title={t("展开侧栏", "Open sidebar")}
+          aria-expanded={false} aria-controls="wish-sidebar" aria-describedby="host-connection-status" onClick={openSidebar}>
+          <span className="wordmark" aria-hidden="true">W</span><span className="brand-expand-icon"><Icon name="panel-open" /></span>
+        </button> : <span className="wordmark" aria-label="Wish">W</span>}
         <span id="host-connection-status" role="status" className={`connection-state ${status.online ? "online" : "offline"}`} title={connectionLabel}><span className="sr-only">{connectionLabel}</span></span>
       </div>
       <button className={area === "workspace" && !globalPanel ? "rail-button active" : "rail-button"} aria-current={area === "workspace" && !globalPanel ? "page" : undefined} aria-label={t("会话", "Conversations")} title={t("会话", "Conversations")} onClick={() => openArea("workspace")}><Icon name="conversation" /></button>
@@ -73,13 +81,13 @@ export function Shell({ slots, connection }: { slots: UiSlots; connection: Reada
       <header className="sidebar-header"><div><span className="brand">Wish</span><h2>{sidebarTitle}</h2></div><button className="icon-button" aria-label={t("收起侧栏", "Collapse sidebar")} title={t("收起侧栏", "Collapse sidebar")} aria-expanded={true} aria-controls="wish-sidebar" onClick={closeSidebar}><Icon name="panel-close" /></button></header>
       <div className="sidebar-content">
         <PanelContent panels={contributions.panels} active={panel?.Sidebar ? panel : undefined} loading={contributions.loading} surface="Sidebar" />
-        {(["workspace", "settings"] as const).map(sidebarArea => <Activity key={sidebarArea} mode={area === sidebarArea && !panel?.Sidebar ? "visible" : "hidden"}>
+        {(["workspace", "settings"] as const).map(sidebarArea => <Activity key={sidebarArea} mode={area === sidebarArea && panel?.Sidebar === undefined ? "visible" : "hidden"}>
           <DefaultSidebar area={sidebarArea} panel={panel?.area === sidebarArea ? panel : undefined} contributions={contributions} slots={slots} />
         </Activity>)}
       </div>
     </aside>
     {sidebarOpen && !narrow ? <SidebarResizeHandle side="left" width={sidebarWidth} min={LEFT_SIDEBAR_MIN_WIDTH} max={LEFT_SIDEBAR_MAX_WIDTH} label={t("调整左侧栏宽度", "Resize left sidebar")} controls="wish-sidebar" onChange={setSidebarWidth} /> : null}
-    <main id="workspace-main" className="workspace-main" tabIndex={-1} inert={overlay}>
+    <main id="workspace-main" ref={workspace} className="workspace-main" tabIndex={-1} inert={overlay}>
       {!status.online && status.error ? <p className="connection-notice" role="status">{status.error}</p> : null}
       {status.online && !status.businessAvailable ? <p className="connection-notice" role="status">{t("业务服务暂不可用。设置和插件管理仍可操作。", "Agent service is temporarily unavailable. Settings and plugins remain available.")}</p> : null}
       {contributions.notices.map(item => <IsolatedView key={item.id} View={item.View} />)}

@@ -29,7 +29,7 @@ export function ModelsSettingsPage({ model }: { model: ModelsSettingsClientModel
   const choice = state.choices.find(item => item.value === state.selectedModel);
   const overrides = contextWindowOverrides(state.section?.value["context-window-overrides"]);
   const outputOverrides = tokenOverrides(state.section?.value["max-output-token-overrides"]);
-  return <section className="settings-page models-settings-page"><header className="page-heading"><div><h1>{t("模型配置", "Models")}</h1><p>{t("选择模型并调整它的运行参数；改动在对应边界自动应用。", "Choose a model and adjust its runtime settings. Changes apply at the appropriate boundary.")}</p></div></header>
+  return <section className="settings-page models-settings-page"><header className="page-heading"><h1>{t("模型配置", "Models")}</h1></header>
     <ErrorNotice text={state.error ? readableError(state.error) : null} />
     {state.section === null || choice === undefined ? <p className="list-empty">{t("模型配置尚未就绪。", "Model settings are not ready yet.")}</p>
       : <ModelEditor model={model} choice={choice} selectedModel={state.selectedModel!} choices={state.choices}
@@ -90,7 +90,7 @@ function ModelEditor({ model, choice, selectedModel, choices, override, outputOv
   };
 
   return <section className="settings-section model-settings-section"><header className="section-heading"><h2>{t("默认模型", "Default model")}</h2><span className="muted">{t("新运行使用", "Used for new runs")}</span></header>
-    <div className="setting-row"><div><label htmlFor="models-default-model">{t("模型", "Model")}</label><p className="muted">{t("当前运行和已经排队的消息不会改变。", "Current runs and queued messages are unchanged.")}</p></div><div className="setting-input"><select id="models-default-model" value={selectedModel} disabled={disabled} onChange={event => { void model.selectModel(event.target.value).catch(() => {}); }}>
+    <div className="setting-row"><label htmlFor="models-default-model">{t("模型", "Model")}</label><div className="setting-input"><select id="models-default-model" value={selectedModel} disabled={disabled} onChange={event => { void model.selectModel(event.target.value).catch(() => {}); }}>
       {choices.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
     </select></div></div>
     <div className="setting-row"><div><label htmlFor="models-context-window">{t("上下文窗口", "Context window")}</label><p className="muted">{t("留空时使用模型目录值", "Leave empty to use the model catalog value")}{choice.contextWindowTokens === undefined ? "" : ` ${formatCapacity(choice.contextWindowTokens)}`}{t("；支持 K / M。", "; K and M are supported.")}</p></div><div className="setting-input model-setting-with-unit"><input id="models-context-window" inputMode="decimal" value={capacity} disabled={disabled} placeholder={choice.contextWindowTokens === undefined ? t("例如 128K", "e.g. 128K") : formatCapacity(choice.contextWindowTokens)}
@@ -116,7 +116,9 @@ function CredentialRow({ choice, credential, keyValue, disabled, onKeyChange, on
   if (choice.apiKeyEnv === undefined) return <div className="setting-row"><div><span className="setting-label">{t("API 密钥", "API key")}</span><p className="muted">{t("此模型不需要 API 密钥。", "This model does not require an API key.")}</p></div><span className="credential-state">{t("无需配置", "Not required")}</span></div>;
   const environment = credential?.source === "environment";
   const stored = credential?.source === "stored";
-  return <div className="setting-row"><div><label htmlFor="models-api-key">{t("API 密钥", "API key")}</label><p className="muted">{environment ? t(`由启动环境 ${choice.apiKeyEnv} 提供，网页不可覆盖。`, `Provided by the startup environment as ${choice.apiKeyEnv}; it cannot be overridden here.`) : t(`安全存放在 ${choice.apiKeyEnv} 引用下；页面不会读回原值。`, `Stored securely under the ${choice.apiKeyEnv} reference. The page cannot read back its value.`)}</p></div><div className="setting-input credential-input">
+  return <div className="setting-row"><div><label htmlFor="models-api-key">{t("API 密钥", "API key")}</label>
+    {environment ? <p className="muted">{t(`由启动环境 ${choice.apiKeyEnv} 提供，网页不可覆盖。`, `Provided by the startup environment as ${choice.apiKeyEnv}; it cannot be overridden here.`)}</p> : null}
+  </div><div className="setting-input credential-input">
     <input id="models-api-key" type="password" autoComplete="new-password" spellCheck={false} value={keyValue} disabled={disabled || credential === undefined || environment} placeholder={stored ? t("已配置；输入新值可替换", "Configured; enter a new value to replace") : credential === undefined ? t("正在核对…", "Checking…") : t("输入 API 密钥", "Enter API key")}
       onChange={event => onKeyChange(event.target.value)} onBlur={onCommit} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />
     {stored ? <button type="button" className="quiet-action" disabled={disabled} onMouseDown={event => event.preventDefault()} onClick={onDelete}>{t("清除", "Clear")}</button> : null}

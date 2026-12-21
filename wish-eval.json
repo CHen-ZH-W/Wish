@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "protocol": "wish-eval-v1",
+  "entrypoint": "dist/evaluation/container-entry.js",
+  "install": "npm-ci",
+  "build": ["npm", "run", "build"],
+  "prepare_network": "proxy"
+}

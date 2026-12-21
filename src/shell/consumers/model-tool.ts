@@ -81,7 +81,7 @@ interface RenderedBashOutput {
   readonly artifact?: ToolResultArtifact;
 }
 
-const BASH_INPUT_SCHEMA = JSON.stringify({
+const BASH_INPUT_SCHEMA = {
   type: "object",
   properties: {
     command: {
@@ -91,7 +91,7 @@ const BASH_INPUT_SCHEMA = JSON.stringify({
     timeout: {
       type: "number",
       exclusiveMinimum: 0,
-      description: "Optional timeout in seconds; omitted means no timeout",
+      description: "Optional timeout in seconds; omitted uses the Shell default",
     },
     permissions: {
       type: "object",
@@ -135,7 +135,7 @@ const BASH_INPUT_SCHEMA = JSON.stringify({
   },
   required: ["command"],
   additionalProperties: false,
-});
+};
 
 const ROLLING_OUTPUT_BYTES = DEFAULT_MAX_BYTES * 2;
 export const DEFAULT_BASH_ARTIFACT_MAX_BYTES = 8_000_000;
@@ -151,12 +151,16 @@ export function createBashTool(
     name: "bash",
     description:
       `Execute a shell command synchronously in the current working directory. There is no managed background mode; use tmux for long-lived servers, watchers, debuggers, and REPLs so they remain listable, observable, and attachable. Combined stdout and stderr are limited to the last ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)}; complete truncated output is stored through the configured artifact Provider when available.`,
-    inputSchemaJson: BASH_INPUT_SCHEMA,
+    inputSchemaJson: JSON.stringify(options.shell?.policy.backend === "task-container"
+      ? { ...BASH_INPUT_SCHEMA, properties: { ...BASH_INPUT_SCHEMA.properties, permissions: undefined,
+        timeout: { ...BASH_INPUT_SCHEMA.properties.timeout,
+          description: "Optional timeout in seconds. Omit to wait for completion, cancellation or the task deadline." } } }
+      : BASH_INPUT_SCHEMA),
     executionMode: "sequential",
     recoveryPolicy: "needs-reconciliation",
     parse: parseBashInput,
     resolveCapabilities(input, context) {
-      const permissions = resolveBashPermissions(input);
+      const permissions = resolveBashPermissions(input, options.shell?.policy);
       return {
         requirements: [
           {
@@ -349,7 +353,15 @@ export interface ResolvedBashPermissions {
 /** Explicit default resolution shared by capability declaration and execution. */
 export function resolveBashPermissions(
   input: BashToolInput,
+  policy?: Shell["policy"],
 ): ResolvedBashPermissions {
+  if (policy?.backend === "task-container") {
+    // The command inherits the container's authority even for calls from older schemas.
+    return Object.freeze({
+      readPaths: Object.freeze(["/"]), writePaths: Object.freeze(["/"]),
+      network: true, externalSideEffect: true, destructive: input.permissions?.destructive ?? false,
+    });
+  }
   const permissions = input.permissions ?? {
     filesystem: "write" as const,
     network: false,

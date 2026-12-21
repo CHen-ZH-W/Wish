@@ -55,6 +55,13 @@ Tool capability request
 `PermissionSnapshot.authorityVersion`；Provider generation 更新只作用于新的 Application/
 Step generation。
 
+## 独立评测容器
+
+完整权限的[评测入口](../evaluation/README.md)会为文件工具选择 `filesystem-task-container`。
+在本题工作区内可以读写仓库元数据与 dotenv 文件。文件工具会检查显式链接及其实际目标，
+绝对路径锁仍生效。Grep 支持以链接指定搜索根，遍历时跳过子链接和默认受保护目录，
+按需读取文件，默认不限制遍历数量。显式设置的遍历上限仍生效。
+
 ## 当前边界
 
 Local Provider 对普通进程内文件工具提供强制边界，但 Node 路径检查无法抵御另一个恶意

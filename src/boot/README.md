@@ -1,16 +1,16 @@
 # Boot
 
-`src/boot/` 是 CLI 与 WebUI 共用的进程启动层。它只负责创建 Cordis Root、提供启动事实、
+`src/boot/` 是 CLI、WebUI 与单题评测入口共用的进程启动层。它负责创建 Cordis Root、提供启动事实、
 加载配置树、转发进程信号和回收进程资源；Session、Storage、Workspace、Filesystem、权限、
 Model、Context、Tool、Runtime 等业务能力仍由各自模块拥有。
 
 ```text
-wish / wish-webui
+wish / wish-webui / evaluation task entry
         -> bootstrap()
         -> Cordis Root Context
         -> Loader -> Include -> cordis.yml
         -> isolated application group
-        -> selected CLI or WebUI surface
+        -> selected CLI, WebUI or evaluation surface
 ```
 
 Wish 要求 Node `^22.19.0 || >=24.0.0`。Cordis 及相关插件直接使用 `package.json` 锁定的
@@ -31,7 +31,7 @@ npm 发布版本，仓库不维护框架副本。
   `pluginStops` 独立协调模块准入、清理与 Host 应用；生产配置／恢复适配器缺席时拒绝执行，
   不直接回写 profile、不替业务模块管理任务。详见
   [插件检查约定](plugin-control/README.md)。
-- `config/cordis.yml`：默认业务依赖图及 CLI/WebUI 的互斥启用规则。
+- `config/cordis.yml` 描述默认业务依赖图与进程入口的启用条件。
 
 正式 Application、CLI 和 WebUI 插件分别位于 `src/apps/service.ts`、
 `src/apps/cli/plugin.ts` 和 `src/apps/webui/plugin.ts`。其他能力插件也放在自己的模块中，
@@ -98,7 +98,7 @@ coordinator <- Run-keyed Storage Domain; optional mode adapter -> Permissions + 
 tasks <- Session-keyed versioned graph Storage Domain
 workflow <- Run snapshot + Attempt ledger Storage Domain
 workflowScheduler <- workflow + subagents + current permission/workspace checks
-workflowGraphScheduler <- workflowScheduler + workflow + tasks + plan
+workflowGraphScheduler <- workflowScheduler + workflow + tasks (plan optional)
 models <- model adapter plugins + modelAttemptLedger
 contextEngine + compaction
 tools <- read/write/edit consumers <- filesystem
@@ -115,7 +115,7 @@ agentLoop <- runtimeLifecycle
 runEngine <- sessions + models + runtimeLifecycle (每 Step 动态获取 agentLoop)
 agents
 application
-cli | webui
+cli | webui | evaluation
 ```
 
 Root 只共享 `launch`、Loader、Timer 和 HMR 等进程基础设施。`BootstrappedProcess.context`
@@ -181,8 +181,8 @@ launcher 同时固定独立的 `WISH_DATA_DIR` 与
 Plan 默认启用，可分别用 `WISH_PLAN_ENABLED=0` 和
 `WISH_PLAN_TOOLS_ENABLED=0` 关闭能力或模型入口。Coordinator 默认在 Subagents 可用时启用；
 `WISH_COORDINATOR_ENABLED=0` / `WISH_COORDINATOR_TOOLS_ENABLED=0` 分别关闭其能力和模型入口。
-两者是独立一级模块：Plan 只冻结已审批方案，不启动 Workflow；Coordinator 只改变当前
-Run 的委派策略，不接管 tmux 或 child lifecycle。
+Plan 分别管理草稿、只读模式和显式审核。Coordinator 提供当前 Run 的协作指引，
+不限制原有编辑权限，也不接管 tmux 或子 Agent 生命周期。
 
 Todo 与 Goal 默认启用。Todo 的状态、Context、模型入口和 SessionFeature 分别由
 `WISH_TODO_ENABLED`、`WISH_TODO_CONTEXT_ENABLED`、`WISH_TODO_TOOLS_ENABLED`、
@@ -196,11 +196,10 @@ Todo 与 Goal 默认启用。Todo 的状态、Context、模型入口和 SessionF
 Tasks 与 Workflow 默认启用；`WISH_TASKS_ENABLED=0` / `WISH_WORKFLOW_ENABLED=0` 分别关闭
 能力，`WISH_TASK_TOOLS_ENABLED=0` / `WISH_WORKFLOW_TOOLS_ENABLED=0` 只隐藏相应模型入口。
 `WISH_WORKFLOW_MAX_CONCURRENT` 设置 Scheduler 并发上限。`workflow-subagent-tools`
-由插件管理启停，默认启用，无需额外环境变量。适配器加载时，普通 `spawn_agent` 通过
-Workflow 调度；停用适配器或 Workflow Scheduler 后，新调用恢复直接使用 Subagents，
-基础工具 Consumer 保持不变，同名 Tool 不重复注册。显式批准任务图仍使用 `workflow_start`。
-Plan 的 `exit_plan_mode` 只提交评审，人工批准后才退出；Tasks、Workflow 状态和人工核对
-通过 Apps 的通用 Session Feature 接口展示。内部 child 禁用 Tasks/Workflow，保持独立数据目录。
+由插件管理启停。普通 `spawn_agent` 始终直接使用 Subagents，只有 `dispatch: "workflow"` 使用适配器。
+`wait_agent` 按需等待依赖。独立任务图按确切版本和 digest 启动，绑定图还需校验 Plan 审核记录。
+`exit_plan_mode` 保留草稿并退出普通规划，`request_plan_review` 单独发起审核。
+Tasks、Workflow 状态和人工核对通过 Apps 的 Session Feature 接口展示。内部 child 禁用 Tasks/Workflow，保持独立数据目录。
 
 Boot 的内置插件名录位于 `plugin-catalog.ts`，并明确分成 Host/Runtime capability 与
 model Tool Consumer 两张表；`configuration.ts` 只解析配置文件来源，Loader 才拥有配置
@@ -213,7 +212,7 @@ model Tool Consumer 两张表；`configuration.ts` 只解析配置文件来源�
 
 默认开启 Skills、Memory 能力、Context Consumer 和模型读取入口。模型的写 Tool
 `memory_write` 记录用户明确要求的记忆变更笔记；后台流水线自动维护记忆和流程 Skills。
-Plan／Coordinator 适配器只允许读取。以下开关彼此独立，值 `0` 表示禁用：
+Plan 只允许读取，Coordinator 沿用原权限。以下开关彼此独立，值 `0` 表示禁用：
 
 | 环境变量 | 禁用范围 |
 | --- | --- |

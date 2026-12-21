@@ -18,7 +18,7 @@ export async function prepareWebUiRelease({ repositoryRoot = repository, environ
   try {
     // Keep the package layout intact: native launchers, self exports, candidate
     // workers and bundled Cordis profiles all resolve relative to the release.
-    for (const name of ["src", "config", "scripts", "native", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.type-tests.json"]) {
+    for (const name of ["src", "config", "scripts", "native", "LICENSE", "wish-eval.json", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.type-tests.json"]) {
       await cp(join(repositoryRoot, name), join(directory, name), { recursive: true, dereference: true });
     }
     // Reflinks/copies own their bytes; hardlinks or a node_modules symlink would
@@ -89,7 +89,7 @@ async function digestRuntime(root) {
       hash.update("\n");
     } else throw new Error(`Unsupported release artifact: ${filename}`);
   }
-  for (const name of ["package.json", "package-lock.json", "tsconfig.json", "tsconfig.type-tests.json", "src", "config", "scripts", "dist", "native", "node_modules"]) await visit(name);
+  for (const name of ["LICENSE", "wish-eval.json", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.type-tests.json", "src", "config", "scripts", "dist", "native", "node_modules"]) await visit(name);
   return hash.digest("hex");
 }
 

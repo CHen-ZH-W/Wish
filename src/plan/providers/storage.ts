@@ -8,7 +8,9 @@ import { PlanService } from "../service.js";
 import { DomainPlanStateStore } from "../store.js";
 import type {
   ApprovePlanRequest,
+  RequestPlanReview,
   EnterPlanRequest,
+  ExitPlanRequest,
   PlanSessionRequest,
   PlanState,
   UpdatePlanRequest,
@@ -55,6 +57,10 @@ export class StoragePlanService extends PlanService {
     return this.work.run(() => this.backend.clear(request));
   }
 
+  exit(request: ExitPlanRequest): Promise<PlanState> {
+    return this.work.run(() => this.backend.exit(request));
+  }
+
   enter(request: EnterPlanRequest): Promise<PlanState> {
     return this.work.run(() => this.backend.enter(request));
   }
@@ -67,7 +73,7 @@ export class StoragePlanService extends PlanService {
     return this.work.run(() => this.backend.approve(request));
   }
 
-  review(request: ApprovePlanRequest): Promise<PlanState> { return this.work.run(() => this.backend.review(request)); }
+  review(request: RequestPlanReview): Promise<PlanState> { return this.work.run(() => this.backend.review(request)); }
   decide(request: DecidePlanReviewRequest): Promise<PlanState> { return this.work.run(() => this.backend.decide(request)); }
   feedback(request: PlanFeedbackRequest): Promise<PlanState | undefined> { return this.work.run(() => this.backend.feedback(request)); }
 

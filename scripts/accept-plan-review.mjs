@@ -60,3 +60,36 @@ test("CLI review uses the displayed identity and supports another planning round
   assert.equal((await plan.get({ sessionId: "s" })).active, true);
   await assert.rejects(reviewCommand(features, "s", `/review plan approve ${submitted.review.id}`, terminal), /Stale/);
 });
+
+test("ordinary drafts, explicit exit, conversational execution and formal review are independent", async () => {
+  const plan = new PlanRuntime({ store: new MemoryPlanStateStore() });
+  const feature = createPlanSessionFeature(plan);
+  const sessionId = "draft";
+  const draft = await plan.update({ sessionId, markdown: "Inspect the CLI" });
+  assert.equal(draft.active, false);
+  assert.equal(draft.review, undefined);
+  const restored = await plan.enter({ sessionId });
+  assert.equal(restored.document.markdown, draft.document.markdown);
+  await feature.beforeInput(sessionId, "开始做吧");
+  assert.equal((await plan.get({ sessionId })).active, false);
+  const request = await plan.review({ sessionId, markdown: draft.document.markdown, expectedPlanVersion: 1 });
+  assert.equal(request.active, true);
+  await feature.beforeInput(sessionId, "开始做吧");
+  assert.equal((await plan.get({ sessionId })).review.status, "pending");
+  await assert.rejects(plan.exit({ sessionId }), /human/);
+  const view = await feature.inspect(sessionId);
+  await feature.act(sessionId, "cancel", view.token);
+  const cancelled = await plan.get({ sessionId });
+  assert.equal(cancelled.active, false);
+  assert.equal(cancelled.document.approvedAt, undefined);
+  assert.equal(cancelled.document.markdown, "Inspect the CLI");
+  await assert.rejects(feature.act(sessionId, "approve", view.token), /no longer pending/);
+  await plan.enter({ sessionId: "empty" });
+  const empty = await feature.inspect("empty");
+  assert.deepEqual(empty.actions.map(item => item.name), ["exit"]);
+  await feature.act("empty", "exit", empty.token);
+  assert.equal((await plan.get({ sessionId: "empty" })).active, false);
+  await plan.enter({ sessionId: "empty" });
+  await assert.rejects(feature.act("empty", "exit", empty.token), /changed/);
+  await plan.close();
+});

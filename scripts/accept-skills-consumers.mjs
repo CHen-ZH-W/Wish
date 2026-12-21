@@ -159,7 +159,7 @@ test("Skill read works through Core ToolExecutor with read-only runtime capabili
   assert.equal(result.ok, true);
 });
 
-test("Optional Skill mode adapters allow reads without granting shell or new write tools", async () => {
+test("Skill readers coexist with Plan inspection tools and advisory Coordinator", async () => {
   for (const [plugin, mode, policyFactory] of [[SkillsPlanControls, "plan", createPlanPermissionPolicy], [SkillsCoordinatorControls, "coordinator", createCoordinatorPermissionPolicy]]) {
     const controls = [];
     const root = new Context();
@@ -171,8 +171,13 @@ test("Optional Skill mode adapters allow reads without granting shell or new wri
     assert.equal(plugin.inject.includes(mode === "plan" ? "coordinator" : "plan"), false);
     const policy = policyFactory({ async get() { return { active: true, version: 1 }; } }, () => controls);
     const projection = await policy.project({ request: { subject }, availableTools: [...SKILL_TOOL_NAMES, "bash", "write_skill"], allowedCapabilities: ["runtime.read", "runtime.control", "process.exec"] });
-    assert.deepEqual(projection.availableTools, SKILL_TOOL_NAMES);
-    assert.equal(projection.allowedCapabilities.includes("process.exec"), false);
+    if (mode === "plan") {
+      assert.deepEqual(projection.availableTools, [...SKILL_TOOL_NAMES, "bash"]);
+      assert.equal(projection.allowedCapabilities.includes("process.exec"), true);
+    } else {
+      assert.equal(projection.availableTools, undefined);
+      assert.equal(projection.allowedCapabilities, undefined);
+    }
     const tool = createSkillTools(source)[1], input = parse(tool, { name: "inspect", expectedDigest: digest });
     assert.equal((await policy.authorize({ call: { name: "read_skill" }, context: executionContext, capabilities: tool.resolveCapabilities(input, executionContext) }, projection)).status, "allowed");
     await fiber.dispose();

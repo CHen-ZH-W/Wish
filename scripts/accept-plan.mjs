@@ -16,6 +16,8 @@ import {
   PlanRuntime,
   createPlanPermissionPolicy,
 } from "../dist/plan/index.js";
+import { createBashTool } from "../dist/shell/consumers/model-tool.js";
+import { createSubagentTools } from "../dist/subagents/consumers/model-tools/tools.js";
 import { createPlanTools } from "../dist/plan/consumers/model-tools/tools.js";
 import DefaultPermissions from "../dist/permissions/providers/default.js";
 import MemoryApprovalRules from
@@ -133,8 +135,8 @@ test("Plan Context appears only while the durable mode is active", async () => {
   const active = await provider.provide(input);
   assert.equal(active.length, 1);
   assert.match(active[0].message.content, /does not start a Workflow/u);
-  assert.match(active[0].message.content, /Deliver completed read-only analysis and evidence directly in your response/u);
-  assert.match(active[0].message.content, /Never call exit_plan_mode merely to finish a response/u);
+  assert.match(active[0].message.content, /Deliver completed read-only analysis and evidence directly/u);
+  assert.match(active[0].message.content, /Only use request_plan_review for explicit human review/u);
   assert.doesNotMatch(active[0].message.content, /awaiting human review/u);
   const saved = await plan.update({ sessionId: "session-plan", markdown: "# Plan" });
   const submitted = await plan.review({
@@ -167,6 +169,12 @@ test("Plan Tools enforce immediate tightening and next-Step-only loosening", asy
 
   const registry = new ToolRegistry();
   for (const definition of createPlanTools(plan)) registry.register(definition);
+  registry.register(createBashTool({ shell: root.shell }));
+  const launches = [];
+  registry.register(createSubagentTools({ subagents: { async spawn(input) {
+    launches.push(input);
+    return { id: "readonly", role: "reader", task: input.task, status: "running" };
+  } } }).find(tool => tool.name === "spawn_agent"));
   registry.register({
     name: "write",
     description: "fixture write",
@@ -230,6 +238,26 @@ test("Plan Tools enforce immediate tightening and next-Step-only loosening", asy
     assert.equal(blockedWhileActive.ok, false);
     assert.equal(blockedWhileActive.error.code, "permission_denied");
 
+    const during = await permissionsFor("investigate");
+    const inspection = registry.captureSnapshot({ authorityVersion: during.authorityVersion, availableTools: during.availableTools });
+    const inspect = (name, input, id) => call(name, input, during, inspection, id, "investigate");
+    const readonly = { filesystem: "read", network: false, externalSideEffect: false, destructive: false };
+    const read = await inspect("bash", { command: "printf plan-inspection", permissions: readonly }, "shell-read");
+    assert.equal(read.ok, true, JSON.stringify(read.error));
+    for (const [id, permissions] of [["write", { ...readonly, filesystem: "write" }],
+      ["network", { ...readonly, network: true }], ["destructive", { ...readonly, destructive: true }]]) {
+      const denied = await inspect("bash", { command: "true", permissions }, "shell-" + id);
+      assert.equal(denied.error.code, "permission_denied");
+    }
+    for (const [id, extra] of [["implicit", {}], ["writable", { permissionProfile: "workspace-write" }],
+      ["durable", { dispatch: "workflow", permissionProfile: "read-only" }]]) {
+      const denied = await inspect("spawn_agent", { task: "Review", ...extra }, "child-" + id);
+      assert.equal(denied.error.code, "permission_denied");
+    }
+    const child = await inspect("spawn_agent", { task: "Review", permissionProfile: "read-only" }, "child-read");
+    assert.equal(child.ok, true, JSON.stringify(child.error));
+    assert.equal(launches.length, 1);
+
     const updated = await call(
       "update_plan",
       { plan: "# Plan\n\n1. Inspect\n2. Change\n3. Verify" },
@@ -242,9 +270,8 @@ test("Plan Tools enforce immediate tightening and next-Step-only loosening", asy
     assert.equal(updated.output.plan.document.version, 1);
 
     const approved = await call(
-      "exit_plan_mode",
+      "request_plan_review",
       {
-        plan: updated.output.plan.document.markdown,
         expectedPlanVersion: updated.output.plan.document.version,
         summary: "Ready",
       },
@@ -275,6 +302,36 @@ test("Plan Tools enforce immediate tightening and next-Step-only loosening", asy
       "write", {}, step2, snapshot2, "write-3", "step-2",
     );
     assert.equal(allowedNextStep.ok, true);
+    const fresh = await call("enter_plan_mode", {}, step2, snapshot2, "enter-2", "step-2");
+    assert.equal(fresh.ok, true);
+    assert.equal(fresh.output.plan.document.markdown, updated.output.plan.document.markdown);
+    assert.equal(fresh.output.plan.review.status, "approved");
+    const exit = await call("exit_plan_mode", {}, step2, snapshot2, "exit-2", "step-2");
+    assert.equal(exit.ok, true);
+    assert.equal(exit.output.plan.active, false);
+    assert.equal(exit.output.plan.review.status, "approved");
+
+    const step3 = await permissionsFor("step-3");
+    const snapshot3 = registry.captureSnapshot({
+      authorityVersion: step3.authorityVersion, availableTools: step3.availableTools,
+    });
+    const saved = await call("update_plan", { plan: "# Working notes" }, step3, snapshot3, "draft-3", "step-3");
+    assert.equal(saved.ok, true);
+    assert.equal(saved.output.plan.active, false);
+    assert.equal(saved.output.plan.review, undefined);
+    assert.equal(saved.output.plan.document.version, 2);
+    const afterDraft = await call("write", {}, step3, snapshot3, "write-4", "step-3");
+    assert.equal(afterDraft.ok, true, JSON.stringify(afterDraft.error));
+    await plan.clear({ sessionId: "session-plan" });
+    const blankStep = await permissionsFor("blank");
+    const blank = registry.captureSnapshot({
+      authorityVersion: blankStep.authorityVersion, availableTools: blankStep.availableTools,
+    });
+    const enteredBlank = await call("enter_plan_mode", {}, blankStep, blank, "enter-blank", "blank");
+    assert.equal(enteredBlank.output.plan.document, undefined);
+    const exitBlank = await call("exit_plan_mode", {}, blankStep, blank, "exit-blank", "blank");
+    assert.equal(exitBlank.output.plan.active, false);
+    assert.equal(exitBlank.output.plan.review, undefined);
   } finally {
     await plan.close();
     await root.fiber.dispose();

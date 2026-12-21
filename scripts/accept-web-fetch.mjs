@@ -145,6 +145,43 @@ test("Web Fetch resolves public authority before approval and renders untrusted 
   assert.match(renderWebFetchToolResult(result).content, /UNTRUSTED WEB CONTENT/u);
 });
 
+test("task HTTP permits loopback and only the task's declared private services", async () => {
+  const seen = [];
+  const peer = { address: "172.18.0.7", family: 4 };
+  const loop = { address: "127.0.0.1", family: 4 };
+  let serviceAddresses = [peer];
+  const options = {
+    resolver: { async resolve(name) {
+      if (name === "event-feed") return serviceAddresses;
+      if (name === "localhost" || name === "127.0.0.1") return [loop];
+      if (name === "::1") return [{ address: "::1", family: 6 }];
+      return [peer];
+    } },
+    transport: { async request({ address }) { seen.push(address.address); return response(200, "task page"); } },
+  };
+  const backend = new HttpWebFetchBackend(options, ["event-feed"]);
+  for (const host of ["localhost", "127.0.0.1", "[::1]", "event-feed"]) {
+    const result = await executeFetch(backend, "http://" + host + ":3000/");
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+  }
+  assert.deepEqual(seen, ["127.0.0.1", "127.0.0.1", "::1", "172.18.0.7"]);
+  for (const host of ["other-service", "172.18.0.7", "internal.example", "169.254.169.254"]) {
+    await assert.rejects(backend.resolve({ url: "http://" + host + "/" }));
+  }
+  for (const address of [PUBLIC_ADDRESS, { address: "169.254.169.254", family: 4 }, loop]) {
+    serviceAddresses = [peer];
+    const result = await executeFetch(backend, "http://event-feed/", {
+      authorize() { serviceAddresses = [peer, address]; },
+    });
+    assert.equal(result.ok, false);
+  }
+  assert.equal(seen.length, 4);
+  const host = new HttpWebFetchBackend(options);
+  assert.notEqual(host.policy.version, backend.policy.version);
+  await assert.rejects(host.resolve({ url: "http://event-feed/" }));
+  await assert.rejects(host.resolve({ url: "http://localhost/" }));
+});
+
 test("Web Fetch rejects private and mixed DNS answers before approval", async () => {
   for (const addresses of [
     [{ address: "127.0.0.1", family: 4 }],

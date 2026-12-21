@@ -8,7 +8,7 @@ export interface SpawnShellProcessRequest {
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
-  readonly timeoutSeconds: number;
+  readonly timeoutSeconds?: number;
   readonly onData: (data: Uint8Array) => void;
   readonly signal?: AbortSignal;
 }
@@ -41,16 +41,14 @@ export function spawnShellProcess(
     let settled = false;
     let termination: ShellExecutionResult["termination"];
     let forcedKill: NodeJS.Timeout | undefined;
-    const timeout = setTimeout(() => terminate("timeout"),
-      request.timeoutSeconds * 1_000);
-    timeout.unref();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
 
     const finish = (
       action: () => void,
     ): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timeout);
+      if (timeout !== undefined) clearTimeout(timeout);
       if (forcedKill !== undefined) clearTimeout(forcedKill);
       request.signal?.removeEventListener("abort", onAbort);
       action();
@@ -64,6 +62,16 @@ export function spawnShellProcess(
       forcedKill.unref();
     };
     const onAbort = (): void => terminate("aborted");
+    // Node turns delays above a signed 32-bit integer into a 1 ms timer.
+    const scheduleTimeout = (remainingMs: number): void => {
+      const delay = Math.min(remainingMs, 2_147_483_647);
+      timeout = setTimeout(() => {
+        if (remainingMs > delay) scheduleTimeout(remainingMs - delay);
+        else terminate("timeout");
+      }, delay);
+      timeout.unref();
+    };
+    if (request.timeoutSeconds !== undefined) scheduleTimeout(request.timeoutSeconds * 1_000);
     const emit = (data: Buffer): void => {
       try {
         request.onData(new Uint8Array(data));

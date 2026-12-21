@@ -22,8 +22,9 @@ export async function reviewCommand(features: SessionFeatures | undefined, sessi
   const feedback = feedbackParts.join(" ") || undefined;
   await features!.act(sessionId, key!, action, view.token, feedback);
   if (key !== "plan") return { handled: true, message: `User resolved ${key}/${action} for ${reviewId}. Evidence: ${feedback ?? ""}. Re-read durable state before continuing.` };
+  if (action === "exit" || action === "cancel") return { handled: true };
   return { handled: true, message: action === "approve"
     ? `The user approved review ${reviewId}. Continue with the approved plan.`
     : action === "keep-planning" ? `Continue planning. User feedback: ${feedback}`
-    : "The user cancelled review. Stay in planning mode and await further instructions." };
+    : "The user left planning mode without approving execution." };
 }

@@ -28,8 +28,8 @@ export interface UpdatePlanToolInput {
   readonly plan: string;
 }
 
-export interface ExitPlanToolInput {
-  readonly plan: string;
+export interface RequestPlanReviewToolInput {
+  readonly plan?: string;
   readonly expectedPlanVersion: number;
   readonly summary?: string;
 }
@@ -57,18 +57,18 @@ const UPDATE_SCHEMA = JSON.stringify({
   additionalProperties: false,
 });
 
-const EXIT_SCHEMA = JSON.stringify({
+const REVIEW_SCHEMA = JSON.stringify({
   type: "object",
   properties: {
     plan: {
       type: "string",
       minLength: 1,
-      description: "Exact complete Plan previously saved with update_plan",
+      description: "Optional exact text check. Omit to submit the stored version without repeating it.",
     },
     expectedPlanVersion: { type: "integer", minimum: 1 },
     summary: { type: "string", minLength: 1 },
   },
-  required: ["plan", "expectedPlanVersion"],
+  required: ["expectedPlanVersion"],
   additionalProperties: false,
 });
 
@@ -79,7 +79,7 @@ export function createPlanTools(
     {
       name: "enter_plan_mode",
       description:
-        "Enter Session-scoped Plan mode. The host immediately restricts this Step to inspection and Plan controls; execution is restored only on a later Step after approval.",
+        "Enter read-only planning when requested. It is optional for saving a plan or delegating. Use exit_plan_mode to leave without approval when no formal review is outstanding.",
       inputSchemaJson: ENTER_SCHEMA,
       executionMode: "sequential",
       recoveryPolicy: "needs-reconciliation",
@@ -131,7 +131,7 @@ export function createPlanTools(
     {
       name: "update_plan",
       description:
-        "Replace the complete durable implementation Plan draft for the current Session. Use when a human-reviewed plan is requested; read-only analysis can be delivered directly in a response. Returns the exact version required by exit_plan_mode.",
+        "Save or revise the complete plan in either mode. This never starts a review, switches mode or launches work. Only use request_plan_review when a human review is required.",
       inputSchemaJson: UPDATE_SCHEMA,
       executionMode: "sequential",
       recoveryPolicy: "needs-reconciliation",
@@ -156,22 +156,40 @@ export function createPlanTools(
     },
     {
       name: "exit_plan_mode",
-      description:
-        "Submit the exact saved implementation Plan for human review when the user needs an approved plan. Do not call merely to finish an analysis response. Returns immediately with a durable pending review; stay in Plan mode and await feedback. Only the human review surface can approve or request changes.",
-      inputSchemaJson: EXIT_SCHEMA,
+      description: "Leave planning and keep the draft, even with no saved document. Use when the user requests execution or exit. Does not approve or override a formal review. Previous permissions return next Step.",
+      inputSchemaJson: EMPTY_SCHEMA,
       executionMode: "sequential",
       recoveryPolicy: "needs-reconciliation",
-      parse: parseExit,
+      parse: parseEmpty,
       resolveCapabilities(_input, context) {
-        return capability("runtime.control", `plan.approve:${sessionId(context)}`);
+        return capability("runtime.control", `plan.exit:${sessionId(context)}`);
       },
-      async execute(input: ExitPlanToolInput, context, grant, signal) {
-        const resource = `plan.approve:${sessionId(context)}`;
-        assertCapability(grant, "exit_plan_mode", "runtime.control", resource);
+      async execute(_input, context, grant, signal) {
+        assertCapability(grant, "exit_plan_mode", "runtime.control", `plan.exit:${sessionId(context)}`);
+        try {
+          const state = await plan.exit({ sessionId: sessionId(context), ...(signal ? { signal } : {}) });
+          return stateOutput("Left planning mode. Saved draft retained. No approval granted.", state);
+        } catch (error: unknown) { throw toolError(error); }
+      },
+    },
+    {
+      name: "request_plan_review",
+      description:
+        "Request human review of the saved Plan by expectedPlanVersion only when the user needs an approved plan. Do not call merely to finish an analysis response. Returns immediately with a durable pending review; stay in Plan mode and await feedback. Only the human review surface can approve or request changes.",
+      inputSchemaJson: REVIEW_SCHEMA,
+      executionMode: "sequential",
+      recoveryPolicy: "needs-reconciliation",
+      parse: parseReview,
+      resolveCapabilities(_input, context) {
+        return capability("runtime.control", `plan.review:${sessionId(context)}`);
+      },
+      async execute(input: RequestPlanReviewToolInput, context, grant, signal) {
+        const resource = `plan.review:${sessionId(context)}`;
+        assertCapability(grant, "request_plan_review", "runtime.control", resource);
         try {
           const state = await plan.review({
             sessionId: sessionId(context),
-            markdown: input.plan,
+            ...(input.plan === undefined ? {} : { markdown: input.plan }),
             expectedPlanVersion: input.expectedPlanVersion,
             ...(input.summary === undefined ? {} : { summary: input.summary }),
             ...(signal === undefined ? {} : { signal }),
@@ -220,12 +238,12 @@ function parseUpdate(
   return { ok: true, input: Object.freeze({ plan: input.plan }) };
 }
 
-function parseExit(
+function parseReview(
   input: Readonly<Record<string, unknown>>,
-): ToolInputParseResult<ExitPlanToolInput> {
+): ToolInputParseResult<RequestPlanReviewToolInput> {
   const unknown = unknownKey(input, ["plan", "expectedPlanVersion", "summary"]);
   if (unknown !== undefined) return invalid(`Unknown field: ${unknown}`);
-  if (!nonBlank(input.plan)) return invalid("plan must not be empty");
+  if (input.plan !== undefined && !nonBlank(input.plan)) return invalid("plan must not be empty");
   if (!Number.isSafeInteger(input.expectedPlanVersion) || (input.expectedPlanVersion as number) < 1) {
     return invalid("expectedPlanVersion must be a positive safe integer");
   }
@@ -233,7 +251,7 @@ function parseExit(
     return invalid("summary must not be empty");
   }
   return { ok: true, input: Object.freeze({
-    plan: input.plan,
+    ...(input.plan === undefined ? {} : { plan: input.plan }),
     expectedPlanVersion: input.expectedPlanVersion as number,
     ...(input.summary === undefined ? {} : { summary: input.summary as string }),
   }) };

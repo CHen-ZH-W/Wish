@@ -123,12 +123,13 @@ export function registerManagedWebUiControl(
   ctx: Context,
   key: string,
   control: WebUiControl,
-): void {
+  close?: () => void | Promise<void>,
+): PluginWorkOwner {
   let unregister = () => {};
   const work = new PluginWorkOwner(ctx, {
     code: "webui_control",
     codeReload: true,
-    close: () => { unregister(); },
+    close: async () => { unregister(); await close?.(); },
   });
   unregister = ctx.webUiControls.register(key, {
     ...(control.inspectDefault ? {
@@ -153,6 +154,7 @@ export function registerManagedWebUiControl(
       streamSession: (application, sessionId, query, signal) => work.stream(() => control.streamSession!(application, sessionId, query, signal)),
     } : {}),
   });
+  return work;
 }
 
 function controlKey(value: string): string {

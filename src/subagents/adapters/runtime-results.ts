@@ -18,14 +18,14 @@ interface RelayTask {
 /** Event bridge from the domain Runtime into one held parent Run. */
 export class SubagentResultRelay {
   private readonly subagents: Subagents;
-  private readonly maxWaitMs: number;
+  private readonly maxWaitMs: number | undefined;
   private readonly tasks = new Set<RelayTask>();
   private closed = false;
 
   constructor(options: SubagentResultRelayOptions) {
     this.subagents = options.subagents;
-    this.maxWaitMs = positiveInteger(
-      options.maxWaitMs ?? 30 * 60_000,
+    this.maxWaitMs = options.maxWaitMs === undefined ? undefined : positiveInteger(
+      options.maxWaitMs,
       "Subagent relay max wait",
     );
   }
@@ -38,7 +38,7 @@ export class SubagentResultRelay {
     if (this.closed) return;
     if (input.signal?.aborted) return;
     const hold = input.continuation.deferUserTurnCompletion(
-      `waiting for Subagent ${input.record.role} result`,
+      `waiting for Subagent ${input.record.role} result`, { background: true },
     );
     if (hold === undefined) return;
     const abort = new AbortController();
@@ -109,7 +109,7 @@ export class SubagentResultRelay {
         ].join("\n"));
         return;
       }
-      timer = setTimeout(() => finish(
+      if (this.maxWaitMs !== undefined) timer = setTimeout(() => finish(
         `Child Agent ${input.record.id} (${input.record.role}) did not produce a result within ${this.maxWaitMs}ms. It remains observable at ${input.record.target?.target ?? "an unavailable target"}.`,
       ), this.maxWaitMs);
       observeRecord(input.record);

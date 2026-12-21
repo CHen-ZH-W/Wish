@@ -170,3 +170,24 @@ test("Dispatch/binding crash recovers the same observable child and never replay
   assert.equal((await restored.get(run.id)).steps[0].attempts[0].status, "running");
   assert.equal(subagents.launches, 1); await scheduler.close();
 });
+
+test("standalone graphs run by exact reference without Plan and legacy graphs cannot bypass review", async () => {
+  const workflow = new WorkflowRuntime(new MemoryWorkflowStore());
+  const tasks = new TaskRuntime(new MemoryTaskStore());
+  const subagents = new Children();
+  const children = new ChildWorkflowScheduler({ workflow, subagents });
+  const graphs = new TaskGraphScheduler(undefined, tasks, children, workflow);
+  const request = { owner, permissionProfile: "read-only", availableTools: ["read"] };
+  try {
+    const legacy = await tasks.replace(owner.parentSessionId, [spec("legacy")], 0);
+    await assert.rejects(graphs.start({ ...request, standalone: legacy }), /mismatch/);
+    const graph = await tasks.replace(owner.parentSessionId, [spec("independent")], 1, true);
+    await assert.rejects(graphs.start({ ...request, standalone: { version: graph.version, digest: legacy.digest } }), /mismatch/);
+    const run = await graphs.start({ ...request, standalone: graph });
+    assert.equal(run.approvedPlanDigest, undefined);
+    assert.equal(run.graph.digest, graph.digest);
+    assert.equal((await tasks.get(owner.parentSessionId)).state, "frozen");
+    assert.equal((await graphs.start({ ...request, standalone: graph })).id, run.id);
+    assert.equal(subagents.launches, 1);
+  } finally { await graphs.close(); await children.close(); await tasks.close(); }
+});

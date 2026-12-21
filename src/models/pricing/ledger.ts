@@ -131,43 +131,48 @@ export class JournalModelAttemptLedger implements ModelAttemptLedger {
       for await (const entry of this.journal.read({
         ...(signal === undefined ? {} : { signal }),
       })) {
-        const event = decodeEvent(entry.value);
-        if (event.kind === "started") {
-          if (records.has(event.attemptId)) {
-            throw this.corruption(`Duplicate start for Model attempt ${event.attemptId}`);
-          }
-          records.set(event.attemptId, Object.freeze({
-            schemaVersion: 1,
-            status: "running",
-            ...snapshotStart(event),
-          }));
-          continue;
-        }
-        const started = records.get(event.attemptId);
-        if (started === undefined) {
-          throw this.corruption(`Terminal Model attempt ${event.attemptId} has no start`);
-        }
-        if (started.status !== "running") {
-          throw this.corruption(`Duplicate terminal record for Model attempt ${event.attemptId}`);
-        }
-        records.set(event.attemptId, validateTerminalRecord(Object.freeze({
-          ...started,
-          ...snapshotFinish(event),
-        })));
+        applyModelAttemptEntry(records, entry.value, this.backendId);
       }
     } catch (error: unknown) {
       if (error instanceof StorageCorruptionError) throw error;
       if (error instanceof SyntaxError || error instanceof TypeError) {
-        throw this.corruption("Model attempt Journal contains invalid data", error);
+        throw corruption("Model attempt Journal contains invalid data", error, this.backendId);
       }
       throw error;
     }
     return Object.freeze([...records.values()]);
   }
+}
 
-  private corruption(message: string, cause?: unknown): StorageCorruptionError {
-    return corruption(message, cause, this.backendId);
+/** Fold one durable event. An incremental reader can retain just the pending starts. */
+export function applyModelAttemptEntry(
+  records: Map<string, ModelAttemptRecord>,
+  value: Uint8Array,
+  backendId: string,
+): void {
+  const event = decodeEvent(value);
+  if (event.kind === "started") {
+    if (records.has(event.attemptId)) {
+      throw corruption(`Duplicate start for Model attempt ${event.attemptId}`, undefined, backendId);
+    }
+    records.set(event.attemptId, Object.freeze({
+      schemaVersion: 1,
+      status: "running",
+      ...snapshotStart(event),
+    }));
+    return;
   }
+  const started = records.get(event.attemptId);
+  if (started === undefined) {
+    throw corruption(`Terminal Model attempt ${event.attemptId} has no start`, undefined, backendId);
+  }
+  if (started.status !== "running") {
+    throw corruption(`Duplicate terminal record for Model attempt ${event.attemptId}`, undefined, backendId);
+  }
+  records.set(event.attemptId, validateTerminalRecord(Object.freeze({
+    ...started,
+    ...snapshotFinish(event),
+  })));
 }
 
 /** Deterministic standalone ledger for focused compositions and tests. */

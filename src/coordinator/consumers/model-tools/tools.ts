@@ -61,7 +61,7 @@ export function createCoordinatorTools(
     {
       name: "enter_coordinator_mode",
       description:
-        "Enter Run-scoped Coordinator mode. The host immediately restricts this Step to inspection, child-Agent controls, and Coordinator controls.",
+        "Enter Run-scoped Coordinator mode. Optional reminders for coordinating children. Your existing permissions stay unchanged.",
       inputSchemaJson: ENTER_SCHEMA,
       executionMode: "sequential",
       recoveryPolicy: "needs-reconciliation",
@@ -123,7 +123,7 @@ export function createCoordinatorTools(
     {
       name: "exit_coordinator_mode",
       description:
-        "Leave Coordinator mode after delegated work is reconciled. It does not stop or delete child Agents; broader capabilities return on the next Agent Step.",
+        "Leave Coordinator mode after delegated work is reconciled. It does not stop or delete child Agents.",
       inputSchemaJson: EXIT_SCHEMA,
       executionMode: "sequential",
       recoveryPolicy: "needs-reconciliation",
@@ -146,7 +146,7 @@ export function createCoordinatorTools(
             ...(signal === undefined ? {} : { signal }),
           });
           return stateOutput(
-            "Coordinator mode exited. Broader capabilities return on the next Agent Step.\n" +
+            "Coordinator reminders dismissed.\n" +
               formatState(state),
             state,
           );

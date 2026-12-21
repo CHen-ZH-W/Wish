@@ -46,7 +46,10 @@ Landlock/seccomp，也不拥有审批规则或 Permission profile。
 
 `full-access` 允许明确声明工作区外写入路径，Native Provider 仍执行 Landlock/seccomp 和敏感路径
 保护。所有档位允许按需声明工作区外的普通读取。有效策略中的文件路径保存为绝对路径，避免
-跨工作区范围再次被相对化误解。所有权限档位都通过原生 Shell 保留敏感路径保护。
+跨工作区范围再次被相对化误解。
+
+独立评测容器的 `task-container` Provider 只接受完整容器权限的命令，文件和网络边界由
+容器强制执行。纯文件请求仍通过 `Filesystem.preflight()` 检查。
 `approval-required` 的批准不能越过敏感锁、写入边界或能力上限。
 
 ## 验证

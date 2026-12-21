@@ -53,6 +53,7 @@ test("capability owners contribute guidance only for final visible Tools", async
   const root = new Context();
   await root.plugin(SystemPrompt);
   await root.plugin(FilesystemToolGuidance);
+  root.provide("shell", { policy: { backend: "linux-native" } });
   await root.plugin(BashToolGuidance);
   await root.plugin(WebToolGuidance);
   await root.plugin(SubagentToolGuidance);
@@ -121,7 +122,7 @@ test("entry guidance follows visible control Tools and its owner lifecycle", asy
     .map(section => section.id), ["tasks.plan-graph"]);
   assert.deepEqual(sections(["read_plan", "update_plan", "exit_plan_mode", "tasks_update"])
     .map(section => section.id), ["tasks.plan-graph"]);
-  assert.match(visible.find(section => section.id === "workflow.start").content, /human approves/u);
+  assert.match(visible.find(section => section.id === "workflow.start").content, /explicit human approval/u);
   assert.match(visible.find(section => section.id === "goal.entry").content, /direct human request/u);
 
   await planFiber.dispose();

@@ -30,6 +30,7 @@ const subagentNames = [
   "send_agent",
   "stop_agent",
   "collect_agent",
+  "wait_agent",
 ];
 const tmuxNames = [
   "tmux_start",
@@ -43,6 +44,7 @@ const planNames = [
   "read_plan",
   "update_plan",
   "exit_plan_mode",
+  "request_plan_review",
 ];
 const coordinatorNames = [
   "enter_coordinator_mode",
@@ -57,6 +59,7 @@ const skillNames = ["list_skills", "read_skill"];
 const memoryNames = ["memory_search", "memory_read", "memory_list", "memory_write"];
 // Registered by the plugin; current Agent modes filter them through Permissions.
 const candidateNames = ["candidate_submit", "candidate_validate", "candidate_evaluate"];
+const evaluationNames = ["evaluation_catalog", "evaluation_draft", "evaluation_submit", "evaluation_status"];
 const productNames = [
   ...basicNames,
   ...tmuxNames,
@@ -70,6 +73,7 @@ const productNames = [
   ...skillNames,
   ...memoryNames,
   ...candidateNames,
+  ...evaluationNames,
 ];
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -273,6 +277,12 @@ test("the built-in Loader can disable and restore one Tool by stable id", async 
     await booted.context.loader.update(subagentsId, { disabled: false });
     assertBootTools(booted, productNames);
 
+    await booted.context.loader.update("include:tool-evaluation", { disabled: true });
+    assertBootTools(booted, productNames.filter(name => !evaluationNames.includes(name)));
+    assert.ok(booted.surfaceContext.get("evaluationWorkbench"));
+    await booted.context.loader.update("include:tool-evaluation", { disabled: false });
+    assertBootTools(booted, productNames);
+
     const tmuxToolsId = "include:tool-tmux";
     await booted.context.loader.update(tmuxToolsId, { disabled: true });
     assertBootTools(booted, productNames.filter((name) => !tmuxNames.includes(name)));
@@ -305,7 +315,7 @@ test("default Tools follow the Plan gate", async () => {
         environment: { WISH_DATA_DIR: join(directory, "data"), ...environment } });
       assert.equal(await booted.completion, 0);
       const planEnabled = environment.WISH_PLAN_ENABLED !== "0";
-      const excluded = new Set(planEnabled ? [] : [...planNames, "tasks_update", "workflow_start"]);
+      const excluded = new Set(planEnabled ? [] : planNames);
       assertBootTools(booted, productNames.filter(name => !excluded.has(name)), JSON.stringify(environment));
       assert.equal(booted.surfaceContext.get("plan") !== undefined, planEnabled);
     } finally { await booted?.dispose(); await rm(directory, { recursive: true, force: true }); }

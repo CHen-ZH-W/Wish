@@ -12,13 +12,14 @@ export class TaskRuntime implements Tasks {
     return version === undefined ? collection?.graphs.at(-1) : collection?.graphs.find((graph) => graph.version === version);
   }
   clear(sessionId: string): Promise<void> { return this.serial(() => this.store.delete(sessionId)); }
-  replace(sessionId: string, input: readonly TaskSpec[], expectedVersion: number): Promise<TaskGraph> {
+  replace(sessionId: string, input: readonly TaskSpec[], expectedVersion: number, standalone?: boolean): Promise<TaskGraph> {
     const tasks = normalizeTasks(input);
     return this.serial(async () => {
       const current = await this.store.get(sessionId);
       const latest = current?.graphs.at(-1);
       if ((latest?.version ?? 0) !== expectedVersion) throw new Error("Task graph version conflict");
       const graph: TaskGraph = Object.freeze({ sessionId, version: expectedVersion + 1,
+        ...(standalone ? { standalone: true as const } : {}),
         state: "draft", digest: graphDigest(tasks), createdAt: new Date().toISOString(),
         tasks: Object.freeze(tasks.map((task) => Object.freeze({ ...task, status: "pending" as const }))),
       });
@@ -27,14 +28,15 @@ export class TaskRuntime implements Tasks {
       return graph;
     });
   }
-  freeze(ref: TaskGraphRef, approvedPlanDigest: string): Promise<TaskGraph> {
-    if (!/^[a-f0-9]{64}$/u.test(approvedPlanDigest)) throw new Error("Invalid approved Plan digest");
+  freeze(ref: TaskGraphRef, approvedPlanDigest?: string): Promise<TaskGraph> {
+    if (approvedPlanDigest !== undefined && !/^[a-f0-9]{64}$/u.test(approvedPlanDigest)) throw new Error("Invalid approved Plan digest");
     return this.change(ref, (graph) => {
+      if ((graph.standalone === true) !== (approvedPlanDigest === undefined)) throw new Error("Task graph approval mode does not match");
       if (graph.state === "frozen") {
         if (graph.approvedPlanDigest !== approvedPlanDigest) throw new Error("Task graph already belongs to another approval");
         return graph;
       }
-      return Object.freeze({ ...graph, state: "frozen", approvedPlanDigest });
+      return Object.freeze({ ...graph, state: "frozen", ...(approvedPlanDigest && { approvedPlanDigest }) });
     });
   }
   transition(ref: TaskGraphRef, taskId: string, status: TaskStatus, attemptId: string, result?: string): Promise<TaskGraph> {

@@ -103,8 +103,8 @@ export const Config: s<Config> = s.object({
 export class LocalFilesystemBackend implements Filesystem {
   readonly policy: FilesystemPolicy;
 
-  constructor(options: LocalFilesystemOptions = {}) {
-    this.policy = createPolicy(options);
+  constructor(options: LocalFilesystemOptions = {}, taskWorkspace?: string) {
+    this.policy = createPolicy(options, taskWorkspace);
   }
 
   async preflight(
@@ -242,10 +242,23 @@ export class LocalFilesystemBackend implements Filesystem {
     throwIfAborted(request.signal);
     const root = resolve(request.context.workspace.root);
     const requestedPath = requirePath(request.path);
-    const target = isAbsolute(requestedPath)
+    const requestedTarget = isAbsolute(requestedPath)
       ? resolve(requestedPath)
       : resolve(root, requestedPath);
-    assertContext(request.context, root, target, this.policy);
+    assertContext(request.context, root, requestedTarget, this.policy);
+    // Resolve aliases before preflight and IO. The canonical path must pass the
+    // same locks and Grant checks, including when creating a missing child.
+    let target = requestedTarget;
+    if (this.policy.symbolicLinks === "resolve" && request.context.permissions.profile === "full-access") {
+      if (isProtectedFilesystemPath(requestedTarget, this.policy)) {
+        throw new FilesystemProtectedPathError(requestedTarget);
+      }
+      try {
+        target = canonicalPathWithMissingLeaf(requestedTarget);
+      } catch (error: unknown) {
+        throw mapIoError(error, requestedTarget);
+      }
+    }
     const relativePath = relative(root, target);
     const workspaceBound = request.access === "write" && request.context.permissions.profile !== "full-access";
     if (workspaceBound && !isInside(root, target)) throw new FilesystemOutsideWorkspaceError(target);
@@ -329,9 +342,9 @@ export class LocalFilesystem extends FilesystemService {
   private readonly backend: LocalFilesystemBackend;
   private readonly work: PluginWorkOwner;
 
-  constructor(ctx: Context, config: Config = {}) {
+  constructor(ctx: Context, config: Config = {}, taskWorkspace?: string) {
     super(ctx);
-    this.backend = new LocalFilesystemBackend(config);
+    this.backend = new LocalFilesystemBackend(config, taskWorkspace);
     this.policy = this.backend.policy;
     this.work = new PluginWorkOwner(ctx, { code: "filesystem", codeReload: true });
   }
@@ -359,8 +372,22 @@ export class LocalFilesystem extends FilesystemService {
   }
 }
 
-function createPolicy(options: LocalFilesystemOptions): FilesystemPolicy {
+function canonicalPathWithMissingLeaf(path: string): string {
+  let ancestor = path;
+  for (;;) {
+    try { return resolve(realpathSync(ancestor), relative(ancestor, path)); }
+    catch (error) {
+      if (!isNodeError(error, "ENOENT")) throw error;
+      const parent = dirname(ancestor);
+      if (parent === ancestor) throw error;
+      ancestor = parent;
+    }
+  }
+}
+
+function createPolicy(options: LocalFilesystemOptions, taskWorkspace?: string): FilesystemPolicy {
   const values = {
+    ...(taskWorkspace === undefined ? {} : { taskWorkspace: realpathSync(taskWorkspace) }),
     maxFileBytes: positiveSafeInteger(
       options.maxFileBytes ?? DEFAULT_FILESYSTEM_MAX_FILE_BYTES,
       "Filesystem maxFileBytes",
@@ -385,23 +412,15 @@ function createPolicy(options: LocalFilesystemOptions): FilesystemPolicy {
       if (!path || !isAbsolute(path) || path.includes("\0")) throw new TypeError("protectedPaths must contain absolute paths");
       const normalized = resolve(path);
       // Lock canonical aliases too, including a missing leaf below a symlinked parent.
-      let ancestor = normalized;
-      for (;;) {
-        try { return [normalized, resolve(realpathSync(ancestor), relative(ancestor, normalized))]; }
-        catch (error) {
-          if (!isNodeError(error, "ENOENT")) throw error;
-          const parent = dirname(ancestor);
-          if (parent === ancestor) throw error;
-          ancestor = parent;
-        }
-      }
+      return [normalized, canonicalPathWithMissingLeaf(normalized)];
     }))].sort(),
   };
   return Object.freeze({
     schemaVersion: 1 as const,
     version: identity({ schemaVersion: 1, ...values }),
     scope: "host-read-profile-write" as const,
-    symbolicLinks: "deny" as const,
+    symbolicLinks: taskWorkspace === undefined ? "deny" : "resolve",
+    ...(values.taskWorkspace === undefined ? {} : { taskWorkspace: values.taskWorkspace }),
     maxFileBytes: values.maxFileBytes,
     protectedDirectoryNames: Object.freeze(values.protectedDirectoryNames),
     protectedFileNames: Object.freeze(values.protectedFileNames),
@@ -482,7 +501,7 @@ function assertAuthority(
   }
   const permitted = request.grant.capabilities.requirements.some((requirement) =>
     requirement.capability === capability && requirement.paths.some((scope) =>
-      scopeAllowsPath(scope, target, request.context.workspace.root)
+      scopeAllowsPath(scope, target, request.context.workspace.root, policy)
     )
   );
   if (!permitted) {
@@ -493,8 +512,12 @@ function assertAuthority(
   }
 }
 
-function scopeAllowsPath(scope: string, target: string, root: string): boolean {
-  const resolvedScope = isAbsolute(scope) ? resolve(scope) : resolve(root, scope);
+function scopeAllowsPath(scope: string, target: string, root: string, policy: FilesystemPolicy): boolean {
+  let resolvedScope = resolve(root, scope);
+  if (policy.symbolicLinks === "resolve" && resolvedScope !== target) {
+    try { resolvedScope = canonicalPathWithMissingLeaf(resolvedScope); }
+    catch { return false; }
+  }
   if (resolvedScope === target) return true;
   if (!isInside(resolvedScope, target)) return false;
   try {

@@ -26,10 +26,10 @@ Host API / events -> connection -> React-free Client Models
   ledger 贡献可声明 `placement: "message"`，按 `turnId` 回到来源轮次，并在过程折叠区外使用模块
   renderer；默认 `context` 仍显示在会话顶部。Conversation 只维护通用定位和渲染契约，问题、
   选项、回答、草稿及应答权限由 `interactions` 模块拥有，已回答记录与后续消息共同保留。
-  面板可声明 `navigation: "rail"`，将入口贡献到最左侧全局导航而非当前区域的业务视图列表；
+  面板可声明 `navigation: "rail"`，将入口加入最左侧全局导航。`railPosition: "end"` 将入口排在其他功能之后、设置入口之前。
   `navigation: "hidden"` 只允许显式流程打开，不出现在区域视图列表，当前用于新建会话和主会话标题栏打开的“工具调用”；
   主会话是工作区本地面板，但单一面板不会在侧栏生成冗余入口；点击全局“会话”入口回到最近打开的新建会话或主会话，尚未显式打开具体会话时回到新建会话；“工具调用”只从主内容顶部进入；
-  `Sidebar` 可替换当前侧栏内容，`onOpen` 在进入面板前更新所有者自己的展示选择。
+  面板默认使用所在区域的侧栏。`Sidebar` 可提供专属侧栏，`Sidebar: null` 让主内容占用全局导航右侧的完整空间。`onOpen` 在进入面板前更新所有者自己的展示选择。
   `preserveState` 按需保留已访问面板的 React 状态和 DOM；隐藏时暂停 Effects，返回时恢复，
   同一 `View` 的多个导航入口复用一份视图。主会话、归档和工具调用使用此契约，切换页面保留
   提示词展开、历史窗口、阅读位置及侧栏工作标签；切换 Session 时重新校准阅读跟随，提示词展示按会话和快照隔离。

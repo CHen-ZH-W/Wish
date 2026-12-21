@@ -89,6 +89,38 @@ test("Linux Native Shell policy is deterministic, immutable, and path-scoped", (
   assert.equal(Object.isFrozen(first.policy.resourceLimits), true);
 });
 
+test("task commands have no implicit deadline or maximum, and honor explicit timeouts and cancellation", async t => {
+  const root = await mkdtemp(join(tmpdir(), "wish-shell-container-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const filesystem = new LocalFilesystemBackend();
+  const shell = new LinuxNativeShellBackend(filesystem, { launcherPath: join(root, "absent") }, "task-container");
+  const context = basicToolContext(root, { filesystem, shell, profile: "full-access" });
+  const command = "printf direct";
+  const input = { command, cwd: root, context };
+  const capabilities = createBashTool({ shell }).resolveCapabilities({ command }, context);
+  const preflight = await shell.preflight({ ...input, capabilities });
+  assert.equal(preflight.networkEnabled, true);
+  assert.equal(preflight.timeoutSeconds, undefined);
+  assert.deepEqual(shell.policy.resourceLimits, {});
+  for (const capability of ["filesystem.read", "filesystem.write", "network.connect", "external.side_effect"]) {
+    const requirements = capabilities.requirements.filter(r => r.capability !== capability);
+    await assert.rejects(shell.preflight({ ...input, capabilities: { ...capabilities, requirements } }), /full container access/);
+  }
+  const restricted = basicToolContext(root, { filesystem, shell, profile: "workspace-write" });
+  await assert.rejects(shell.preflight({ ...input, context: restricted, capabilities }), /full container access/);
+  const full = { filesystem, profile: "full-access" };
+  const result = await executeBash(root, { command }, shell, full);
+  assert.equal(result.output.content[0].text, "direct");
+  const long = await executeBash(root, { command, timeout: 3600 }, shell, full);
+  assert.equal(long.output.content[0].text, "direct");
+  const huge = await executeBash(root, { command: "sleep 0.05 && printf done", timeout: 3_000_000 }, shell, full);
+  assert.equal(huge.output.content[0].text, "done");
+  const timedOut = await executeBash(root, { command: "sleep 3", timeout: 0.05 }, shell, full);
+  assert.equal(timedOut.error.code, "timeout");
+  const stopped = await executeBash(root, { command: "sleep 3" }, shell, { ...full, signal: AbortSignal.timeout(50) });
+  assert.equal(stopped.error.code, "aborted");
+});
+
 test("native Shell executes Bash with a clean environment", async () => {
   const root = await mkdtemp(join(tmpdir(), "wish-shell-command-"));
   const { filesystem, shell } = nativeShell();

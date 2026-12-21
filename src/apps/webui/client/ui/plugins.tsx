@@ -129,7 +129,7 @@ export function PluginPage({ model, connection }: { model: PluginManagementModel
   }
 
   return <section className="settings-page">
-    <header className="page-heading"><div><h1>{t("插件管理", "Plugins")}</h1><p>{t("绿色和红色状态可点击切换；灰色表示 Kernel、结构项或部署条件只读；黄色明确标出协议缺失或需要重启。", "Click a green or red status to change it. Gray marks Kernel, structural, or deployment-controlled entries as read-only; amber identifies missing protocols or restart requirements.")}</p></div></header>
+    <header className="page-heading"><h1>{t("插件管理", "Plugins")}</h1></header>
     <ErrorNotice text={error ?? (state.error ? readableError(state.error) : null)} />
     {data?.requests?.length ? <section className="notice" aria-label={t("插件变更进度", "Plugin change progress")} aria-live="polite">
       {data.requests.map(request => <p key={request.operationId}>
@@ -144,7 +144,6 @@ export function PluginPage({ model, connection }: { model: PluginManagementModel
     {data && !data.writable ? <p className="notice warning">{t("当前配置不在可写管理范围内，或部署配置已在外部改变。仍可检查状态；请关闭 Wish、核对部署配置后重启。", "This configuration is read-only or deployment settings changed externally. You can still inspect status. Stop Wish, check the deployment configuration, then restart.")}</p> : null}
     {data?.status === "recovery-required" ? <section className="notice warning"><h2>{t("有一项操作需要恢复核对", "An action needs recovery review")}</h2><p>{t("没有自动重放启停操作。若本次进程发生了部分退出，请先关闭并重启 Wish；重启后的相关入口保持停用。", "Plugin actions were not replayed automatically. If this process partially stopped, restart Wish first; affected entries remain disabled after restart.")}</p><p><code>{data.pending?.selection.entryIds.join(", ")}</code></p><button disabled={state.pending || !status.online} onClick={() => { void model.recover().catch(cause => setError(readableError(cause.message))); }}>{t("确认保持停用并结束核对", "Keep disabled and finish review")}</button></section> : null}
     <label className="search-field">{t("筛选插件", "Filter plugins")}<input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t("按名称或 Entry ID 筛选", "Filter by name or Entry ID")} /></label>
-    <p className="muted">{t("系统启停约束同一 Wish 实例的 CLI 和子 Agent；本进程状态表示当前进程是否加载插件。", "System policy applies to this Wish instance's CLI and child agents. Process state shows whether this process has loaded the plugin.")}</p>
     <div className="plugin-list" role="table" aria-label={t("Host 插件列表", "Host plugin list")}>
       <div className="plugin-row list-header" role="row"><span role="columnheader">{t("插件", "Plugin")}</span><span role="columnheader">{t("系统启停", "System policy")}</span><span role="columnheader">{t("本进程状态", "Process state")}</span><span role="columnheader">{t("操作", "Action")}</span></div>
       {entries.map(({ entry, protocol, control, configuration }) => {

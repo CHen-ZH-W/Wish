@@ -17,6 +17,7 @@ export interface SkillsClientSnapshot {
   readonly pending: boolean;
   readonly loading: boolean;
   readonly reading: boolean;
+  readonly importOpen: boolean;
   readonly importing: boolean;
   readonly changing: string | null;
   readonly error: string | null;
@@ -40,7 +41,7 @@ export class SkillsClientModel extends SnapshotStore<SkillsClientSnapshot> {
 
   constructor(private readonly connection: SkillsConnection) {
     super({ catalog: null, skills: [], issues: [], selected: null, selectedName: null, selectedPackageId: null, selectionChanged: false,
-      available: false, pending: false, loading: false, reading: false, importing: false, changing: null, error: null });
+      available: false, pending: false, loading: false, reading: false, importOpen: false, importing: false, changing: null, error: null });
     this.observedScope = this.scope();
     this.observedInstance = connection.getSnapshot().instanceId;
     this.queue = new RefreshQueue(async current => {
@@ -88,6 +89,11 @@ export class SkillsClientModel extends SnapshotStore<SkillsClientSnapshot> {
   };
 
   select = (name: string, packageId?: string): Promise<void> => this.read(name, false, packageId);
+
+  setImportOpen(open: boolean): void {
+    const state = this.getSnapshot();
+    if (!this.closed && state.importOpen !== open) this.publish({ ...state, importOpen: open });
+  }
 
   private read = async (name: string, allowDuringImport = false, packageId?: string): Promise<void> => {
     const state = this.getSnapshot(), entry = state.skills.find(skill => skill.name === name && (!packageId || skill.packageId === packageId));

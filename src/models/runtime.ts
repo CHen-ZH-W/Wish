@@ -40,7 +40,6 @@ import type {
   ModelSpec,
   ModelsConfiguration,
   ProviderAuth,
-  ProviderHeaderValue,
   ResolvedModel,
 } from "./types.js";
 import type { SessionReasoningPort } from "./session-reasoning.js";
@@ -216,10 +215,7 @@ export class ConfiguredModel implements Model {
       return;
     }
 
-    const maxOutputTokens = request.maxOutputTokens ?? this.options.maxOutputTokens?.(
-      freezeModelRef(resolved.ref),
-      resolved.spec.defaultMaxOutputTokens,
-    ) ?? resolved.spec.defaultMaxOutputTokens;
+    const maxOutputTokens = request.maxOutputTokens ?? this.getDefaultMaxOutputTokens(resolved.ref);
     if (maxOutputTokens !== undefined && (
       !Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1 ||
       (resolved.spec.maxOutputTokens !== undefined && maxOutputTokens > resolved.spec.maxOutputTokens)
@@ -316,6 +312,12 @@ export class ConfiguredModel implements Model {
       ?? resolved.spec.contextWindowTokens;
   }
 
+  getDefaultMaxOutputTokens(reference: ModelRef | string): number | undefined {
+    const resolved = this.resolve(reference);
+    return this.options.maxOutputTokens?.(freezeModelRef(resolved.ref), resolved.spec.defaultMaxOutputTokens)
+      ?? resolved.spec.defaultMaxOutputTokens;
+  }
+
   getPrice(reference: ModelRef | string): ModelPrice | undefined {
     return this.getModelSpec(reference).price;
   }
@@ -359,21 +361,13 @@ function resolveInvocationHeaders(
 ): Readonly<Record<string, string>> {
   const entries: Array<[string, string]> = [];
   for (const [name, value] of Object.entries(model.headers)) {
-    const resolved = resolveHeaderValue(value, environment);
+    const resolved = typeof value === "string" ? value : requiredCredential(environment, credential, value.fromEnv);
     safeHeaderValue(resolved, name);
     entries.push([name, resolved]);
   }
   const headers: Record<string, string> = Object.fromEntries(entries);
   applyAuthentication(headers, model.auth, environment, credential);
   return Object.freeze(headers);
-}
-
-function resolveHeaderValue(
-  value: ProviderHeaderValue,
-  environment: ModelEnvironment,
-): string {
-  if (typeof value === "string") return value;
-  return requiredEnvironment(environment, value.fromEnv);
 }
 
 function applyAuthentication(
@@ -401,19 +395,6 @@ function requiredCredential(
   const value = typeof inherited === "string" && inherited.length > 0
     ? inherited
     : resolve?.(name);
-  if (typeof value !== "string" || value.length === 0) {
-    throw new CredentialResolutionError(
-      `Missing required Model credential from environment variable ${name}`,
-    );
-  }
-  return value;
-}
-
-function requiredEnvironment(
-  environment: ModelEnvironment,
-  name: string,
-): string {
-  const value = environment[name];
   if (typeof value !== "string" || value.length === 0) {
     throw new CredentialResolutionError(
       `Missing required Model credential from environment variable ${name}`,

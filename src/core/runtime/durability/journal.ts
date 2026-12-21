@@ -750,7 +750,7 @@ function applyEvent(
   throw new Error(`Unsupported lifecycle event ${event.type}`);
 }
 
-function decodeEvent(
+export function decodeEvent(
   value: Uint8Array,
   backendId: string,
 ): DurableRuntimeLifecycleEvent {

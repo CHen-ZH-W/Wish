@@ -320,7 +320,7 @@ function snapshotArguments(input: readonly string[]): readonly string[] {
 }
 
 function requireSurface(surface: Surface): void {
-  if (surface !== "cli" && surface !== "webui") {
+  if (surface !== "cli" && surface !== "webui" && surface !== "evaluation") {
     throw new TypeError(`Unsupported process surface: ${String(surface)}`);
   }
 }

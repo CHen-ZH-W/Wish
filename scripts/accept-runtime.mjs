@@ -1102,3 +1102,34 @@ test("pure transitions reject paths outside the Run-UserTurn-Step hierarchy", ()
     /active UserTurn/u,
   );
 });
+
+test("background children permit independent Steps, deliver incrementally, and gate only the final answer", async () => {
+  const entered = deferred(), resumed = deferred(), holds = [];
+  let steps = 0;
+  const runtime = new Runtime({ ...deterministicServices(), stepPipeline: { async execute(input) {
+    steps++;
+    if (steps === 1) {
+      for (const name of ["A", "B"]) holds.push(runtime.deferUserTurnCompletion(input.snapshot.run.runId, name, { background: true }));
+      return { status: "continue", reason: "tool_calls", memory: "independent parent work" };
+    }
+    if (steps === 2) { entered.resolve(); return { status: "completed", result: "premature" }; }
+    if (steps === 3) {
+      assert.deepEqual(input.snapshot.steering.map(row => row.text), ["A"]);
+      resumed.resolve();
+      return { status: "completed", result: "still premature" };
+    }
+    assert.deepEqual(input.snapshot.steering.map(row => row.text), ["B"]);
+    return { status: "completed", result: "both reviewed" };
+  } } });
+  const handle = new Agent({ id: "coding-agent" }, runtime).startRun({ scope: "conversation:background", payload: "task" });
+  await entered.promise;
+  await flushWork(); assert.equal(steps, 2);
+  for (const text of ["A", "B"]) {
+    assert.equal(runtime.resume("coding-agent", handle.runId, { payload: text, text, source: "wish-subagent-result",
+      withinUserTurn: true, reserveCapacity: true }).accepted, true);
+    holds.shift().release();
+    if (text === "A") { await resumed.promise; await flushWork(); assert.equal(steps, 3); }
+  }
+  assert.equal((await handle.completion).result, "both reviewed");
+  assert.equal(steps, 4);
+});

@@ -19,6 +19,7 @@ import { Shell } from "./src/apps/webui/client/ui/shell.tsx";
 import { Conversation } from "./src/apps/webui/client/ui/conversation.tsx";
 import { ToolCalls } from "./src/apps/webui/client/ui/tool-calls.tsx";
 import { ComposerDrafts } from "./src/apps/webui/client/ui/drafts.ts";
+import { PlanClientUi } from "./src/plan/consumers/webui/index.tsx";
 import { GoalClientUi } from "./src/goal/consumers/webui/index.tsx";
 import { TodoClientUi } from "./src/todo/consumers/webui/index.tsx";
 import { ApprovalClientUi } from "./src/approval/consumers/webui/index.tsx";
@@ -30,6 +31,9 @@ import { PermissionProfileComposerItem } from "./src/permissions/consumers/webui
 let mode = "normal";
 let approvalGate, releaseApprovalGate;
 const writes = [], reads = [];
+const graph = { key: "tasks", title: "任务图", text: "核验此任务的依赖关系", token: { version: 4, digest: "graph-digest" }, actions: [] };
+const plan = { data: { markdown: "核对前后端接口并补充回归测试。", graph: graph.token }, key: "plan", title: "计划等待评审", text: "核对前后端接口并补充回归测试。", token: { reviewId: "review-7", expectedPlanVersion: 7, digest: "fixture" },
+  actions: [{ name: "approve", label: "批准此版本" }, { name: "keep-planning", label: "继续规划", feedback: true }, { name: "cancel", label: "取消评审并退出" }] };
 const goal = { key: "goal", title: "Goal", text: "持续交付目标", token: { revision: 1 }, actions: [{ name: "pause", label: "暂停" }],
   data: { schemaVersion: 1, id: "goal-one", objective: "保留主会话任务卡", phase: "active", activation: "armed", revision: 1, roundsStarted: 1, maxGoalRounds: 10 } };
 const todo = { key: "todo", title: "Todo", text: "待办事项", token: {}, actions: [],
@@ -43,11 +47,14 @@ class Connection extends SnapshotStore {
   constructor() { super({ online: true, businessAvailable: true, instanceId: "feature-fixture", error: null }); }
   onInvalidation() { return () => {}; }
   async request(path, body) {
+    if (mode === "review" && body && path.endsWith("/features/plan")) {
+      writes.push({ path, body }); mode = "normal"; return { features: [goal, todo] };
+    }
     if (body) { writes.push({ path, body }); throw Error("No feature write is expected in the navigation fixture"); }
     reads.push(path);
     if (mode === "failure") throw Error("temporary read failure");
     if (mode === "revoked") throw new ClientApiError("control_not_found", 404);
-    if (path.endsWith("/features")) return { features: mode === "empty" ? [] : [goal, todo] };
+    if (path.endsWith("/features")) return { features: mode === "empty" ? [] : mode === "review" ? [plan, graph] : mode === "mismatch" ? [plan, { ...graph, token: { ...graph.token, digest: "old-graph" } }] : [goal, todo] };
     if (path.startsWith("/api/approvals")) { if (approvalGate) await approvalGate; return { approvals: mode === "empty" ? [] : [approval] }; }
     if (path.endsWith("/controls/model-reasoning")) return { value: reasoningView };
     if (path.endsWith("/controls/permission-profile")) return { value: permissionView };
@@ -60,11 +67,12 @@ const sessions = new SnapshotStore({ selectedId: "one", sessions: [{ sessionId: 
   available: true, working: false, loading: false, error: null, filter: "active", creating: false });
 sessions.run = new SnapshotStore({ runId: "run-one", events: [], deliveries: [], terminal: false, connected: true, error: null });
 sessions.browse = () => {};
+sessions.send = async (text, method, session) => writes.push({ text, method, session });
 const features = new FeaturesClientModel(connection, sessions), reasoning = new ReasoningClientModel(connection, sessions), permissions = new PermissionProfileClientModel(connection, sessions);
 const settings = new SnapshotStore({ sections: [] }), removers = [];
 const ctx = { wishSession: sessions, wishConnection: connection, wishUiSlots: slots, wishFeatures: features,
   effect(action) { const remove = action(); if (typeof remove === "function") removers.push(remove); } };
-GoalClientUi.apply(ctx); TodoClientUi.apply(ctx); ApprovalClientUi.apply(ctx);
+PlanClientUi.apply(ctx); GoalClientUi.apply(ctx); TodoClientUi.apply(ctx); ApprovalClientUi.apply(ctx);
 slots.composer({ id: "reasoning", View: props => <ReasoningComposerItem model={reasoning} {...props} /> });
 slots.composer({ id: "permissions", View: props => <PermissionProfileComposerItem model={permissions} {...props} /> });
 slots.panel({ id: "conversation", label: "会话", area: "workspace", preserveState: true, View: () => <Conversation model={sessions} settings={settings} slots={slots} drafts={drafts} /> });
@@ -94,7 +102,8 @@ if (process.argv.includes("--build-only")) {
   const page = await browser.newPage({ viewport: { width, height: 1000 } });
   page.setDefaultTimeout(10_000);
   try {
-    const css = await readFile(new URL("../src/apps/webui/public/app.css", import.meta.url), "utf8");
+    const css = (await Promise.all(["apps/webui/public/app.css", "plan/consumers/webui/style.css"].map(path =>
+      readFile(new URL("../src/" + path, import.meta.url), "utf8")))).join("\n");
     await page.setContent('<!doctype html><html lang="zh-CN"><style>' + css + '</style><div id="root"></div></html>');
     await page.addScriptTag({ content: bundle });
     const conversation = page.locator(".conversation:visible"), rail = page.getByRole("navigation", { name: "主要导航", exact: true });
@@ -176,5 +185,29 @@ if (process.argv.includes("--build-only")) {
     await rail.getByRole("button", { name: "会话", exact: true }).click();
     await conversation.locator(".todo-card").waitFor({ state: "detached" });
     await conversation.locator(".approval-request").waitFor({ state: "detached" });
+    await page.evaluate(() => window.fixture.refresh("mismatch"));
+    const card = conversation.locator(".plan-card");
+    await card.getByText("计划等待评审").waitFor();
+    assert.equal(await card.getByText("批准并执行").isDisabled(), true);
+    assert.equal(await card.getByText("批准此版本").isDisabled(), true);
+    await card.locator("summary").click();
+    await card.getByText("无法读取此版本的任务图。").waitFor();
+    await page.evaluate(() => window.fixture.refresh("review"));
+    await card.getByText("核验此任务的依赖关系").waitFor();
+    assert.equal(await card.getByText("批准并执行").isEnabled(), true);
+    assert.equal(await card.getByText("继续规划").isDisabled(), true);
+    await card.getByRole("textbox").fill("补充测试范围");
+    assert.equal(await card.getByText("继续规划").isEnabled(), true);
+    assert.equal(await card.getByText("批准并执行").isDisabled(), true);
+    await card.getByRole("textbox").fill("");
+    assert.ok(await card.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+    if (process.env.WISH_TEST_SCREENSHOTS) await card.screenshot({ path: process.env.WISH_TEST_SCREENSHOTS + "/plan-" + width + ".png" });
+    await card.getByText("批准并执行").click();
+    await page.waitForFunction(() => window.fixture.writes.length === 2);
+    const actions = await page.evaluate(() => window.fixture.writes);
+    assert.equal(actions[0].body.token.reviewId, "review-7");
+    assert.equal(actions[0].body.action, "approve");
+    assert.equal(actions[1].session, "one");
+    assert.match(actions[1].text, /review-7/u);
   } finally { await page.evaluate(() => window.fixture?.close()).catch(() => {}); await browser.close(); }
 });

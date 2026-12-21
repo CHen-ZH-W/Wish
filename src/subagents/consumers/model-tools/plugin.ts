@@ -28,7 +28,7 @@ export const SubagentTools = {
       close: () => resultRelay.close() });
     for (const definition of createSubagentTools({
       subagents: ctx.subagents,
-      dispatch: (request, context, grant) => dispatch.dispatch(request, context, grant),
+      dispatch: (request, context, grant, strategy) => dispatch.dispatch(request, context, grant, strategy),
       completionObserver: resultRelay,
       todoProgress: {
         validate: link => progress().validate(link),

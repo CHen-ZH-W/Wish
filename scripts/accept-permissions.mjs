@@ -393,7 +393,7 @@ test("read-only denies mutation and native workspace-write allows local writes",
   }
 });
 
-test("workspace-write asks only for Plan mode entry and exit while preserving capability checks", async () => {
+test("workspace-write permits Plan controls while preserving capability checks", async () => {
   const root = new Context();
   await root.plugin(ApprovalHub);
   await root.plugin(MemoryApprovalRules);
@@ -428,9 +428,9 @@ test("workspace-write asks only for Plan mode entry and exit while preserving ca
     for (const name of ["enter_plan_mode", "exit_plan_mode"]) {
       const result = await execute(root.permissions, snapshot, name, "runtime.control");
       assert.equal(result.ok, true);
-      assert.equal(result.output.grant.metadata.authorizationSource, "approval");
+      assert.equal(result.output.grant.metadata.authorizationSource, "profile");
     }
-    assert.deepEqual(approvalRequests, ["enter_plan_mode", "exit_plan_mode"]);
+    assert.deepEqual(approvalRequests, []);
 
     const ceiling = root.permissions.resolve({
       agent: { profile: "workspace-write", allowedCapabilities: ["runtime.read"] },
@@ -446,7 +446,7 @@ test("workspace-write asks only for Plan mode entry and exit while preserving ca
     const outsideWrite = await execute(root.permissions, outside, "write", "filesystem.write", "/etc/passwd");
     assert.equal(outsideWrite.ok, false);
     assert.equal(outsideWrite.error.code, "permission_denied");
-    assert.deepEqual(approvalRequests, ["enter_plan_mode", "exit_plan_mode"]);
+    assert.deepEqual(approvalRequests, []);
   } finally {
     await root.fiber.dispose();
   }
